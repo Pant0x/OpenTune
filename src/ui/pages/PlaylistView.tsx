@@ -8,9 +8,8 @@ import type { PlayerControllerActions } from "../../player/playerStore";
 import { markPlaylistPlayed } from "../../player/recentPlaylists";
 import { shuffleTracks } from "../../player/shuffleTracks";
 import { useTrackContextMenu } from "../components/TrackContextMenu";
-import { addLocalPlaylistPath, isLocalPlaylist, notifyLocalPlaylistsChanged, setLocalPlaylistPrivacy } from "../../player/localPlaylists";
+import { addLocalPlaylistPath, isLocalFilesOnlyPlaylist, isLocalPlaylist, isShareableTrack, notifyLocalPlaylistsChanged, setLocalPlaylistPrivacy } from "../../player/localPlaylists";
 import { generatePlaylistShareLink, saveSharedPlaylistToLibrary } from "../../player/playlistShare";
-import { invoke } from "@tauri-apps/api/core";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { Tooltip } from "@/components/motion/tooltip";
 import { logInternalError, logInternalWarn } from "../../internal/logging";
@@ -336,50 +335,25 @@ export function PlaylistView({ playlist, playerController, libraryController, on
 
   const handleSharePlaylist = async () => {
     if (!playlist || isSharing) return;
+    if (isLocalFilesOnlyPlaylist(playlist, tracks)) {
+      setSharingStatus("Local file playlists cannot be shared");
+      window.setTimeout(() => setSharingStatus(null), 3000);
+      return;
+    }
+
+    const shareableTracks = isLocalPlaylist(playlist)
+      ? tracks.filter(isShareableTrack)
+      : tracks;
+    if (isLocalPlaylist(playlist) && shareableTracks.length === 0) {
+      setSharingStatus("Local file playlists cannot be shared");
+      window.setTimeout(() => setSharingStatus(null), 3000);
+      return;
+    }
+
     setIsSharing(true);
     setSharingStatus(null);
     try {
-      const tracksToUpload = tracks.filter((t) => (t.localPath || t.source === "local") && !t.streamUrl);
-      let count = 0;
-      const total = tracksToUpload.length;
-
-      for (const trackToUpload of tracksToUpload) {
-        if (!trackToUpload.localPath) continue;
-
-        const cacheKey = `opentune:audio_upload:${trackToUpload.localPath}`;
-        let directUrl: string | null = null;
-        try {
-          directUrl = localStorage.getItem(cacheKey);
-        } catch {}
-
-        if (!directUrl) {
-          count++;
-          setSharingStatus(`Uploading audio (${count}/${total})...`);
-          try {
-            directUrl = await invoke<string>("upload_audio_file", {
-              filePath: trackToUpload.localPath,
-            });
-            if (directUrl) {
-              try {
-                localStorage.setItem(cacheKey, directUrl);
-              } catch {}
-            }
-          } catch (uploadError) {
-            logInternalWarn("PlaylistView.handleSharePlaylist upload failed", {
-              track: trackToUpload.title,
-              error: uploadError instanceof Error ? uploadError.message : String(uploadError),
-            });
-          }
-        }
-
-        if (directUrl) {
-          trackToUpload.streamUrl = directUrl;
-        }
-      }
-
-      setTracks([...tracks]);
-
-      const shareUrl = generatePlaylistShareLink({ ...playlist, privacy }, tracks);
+      const shareUrl = generatePlaylistShareLink({ ...playlist, privacy }, shareableTracks);
       await navigator.clipboard.writeText(shareUrl);
       setIsShareCopied(true);
       setSharingStatus("Link copied!");
@@ -473,6 +447,7 @@ export function PlaylistView({ playlist, playerController, libraryController, on
 
   const isLikedSongs = Boolean(playlist && isLikedSongsId(playlist.id, playlist.kind));
   const isLocalPlaylistView = playlist ? isLocalPlaylist(playlist) : false;
+  const canSharePlaylist = Boolean(playlist && !isLikedSongs && !isLocalFilesOnlyPlaylist(playlist, tracks));
   const canChangeArtwork = Boolean(
     !isLikedSongs && (isLocalPlaylistView || playlist?.isEditable !== false),
   );
@@ -1166,23 +1141,25 @@ export function PlaylistView({ playlist, playerController, libraryController, on
                 </button>
               </Tooltip>
 
-              <Tooltip content={sharingStatus || (isShareCopied ? "Link copied!" : "Share playlist")}>
-                <button
-                  type="button"
-                  disabled={tracks.length === 0 || isSharing}
-                  onClick={() => void handleSharePlaylist()}
-                  aria-label="Share playlist"
-                  className="flex size-11 items-center justify-center rounded-full bg-card text-foreground transition-colors hover:bg-muted hover:text-primary disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
-                >
-                  {isSharing ? (
-                    <SpinnerSteps size={18} color="currentColor" />
-                  ) : isShareCopied ? (
-                    <CheckIcon size={18} className="text-primary" aria-hidden="true" />
-                  ) : (
-                    <ShareIcon size={18} aria-hidden="true" />
-                  )}
-                </button>
-              </Tooltip>
+              {canSharePlaylist && (
+                <Tooltip content={sharingStatus || (isShareCopied ? "Link copied!" : "Share playlist")}>
+                  <button
+                    type="button"
+                    disabled={tracks.length === 0 || isSharing}
+                    onClick={() => void handleSharePlaylist()}
+                    aria-label="Share playlist"
+                    className="flex size-11 items-center justify-center rounded-full bg-card text-foreground transition-colors hover:bg-muted hover:text-primary disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+                  >
+                    {isSharing ? (
+                      <SpinnerSteps size={18} color="currentColor" />
+                    ) : isShareCopied ? (
+                      <CheckIcon size={18} className="text-primary" aria-hidden="true" />
+                    ) : (
+                      <ShareIcon size={18} aria-hidden="true" />
+                    )}
+                  </button>
+                </Tooltip>
+              )}
 
               {isLocalPlaylistView && (
                 <>

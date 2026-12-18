@@ -52,6 +52,7 @@ const PICKER_ROW =
 import {
   getLocalPlaylistItems,
   isLocalPlaylist,
+  isShareableTrack,
   subscribeToLocalPlaylists,
 } from "../../player/localPlaylists";
 import { isTrackKnownInPlaylist } from "../../player/playlistMembership";
@@ -557,7 +558,7 @@ export function TrackContextMenuProvider({
     ? libraryState.pendingLikeTrackIds.has(track.id)
     : false;
   const canLikeSelectedTrack = track?.source !== "local";
-  const canCopySelectedTrackLink = track?.source !== "local";
+  const canCopySelectedTrackLink = Boolean(track && isShareableTrack(track));
   /*
    * Subscribed rather than read once: a download finishing while the menu is open should change
    * the item from "Cancel download" to "Remove download" under the cursor, not go stale.
@@ -753,7 +754,7 @@ export function TrackContextMenuProvider({
               <span className="flex-1">Copy link</span>
             </button>
           )}
-          {track && (
+          {canCopySelectedTrackLink && (
             <button
               type="button"
               role="menuitem"

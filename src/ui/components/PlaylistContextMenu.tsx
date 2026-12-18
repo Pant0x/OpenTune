@@ -14,7 +14,7 @@ import type { Album, Playlist, Track } from "../../datasource/types";
 import type { LibraryController } from "../../player/LibraryController";
 import { playerController } from "../../player/playerStore";
 import { shuffleTracks } from "../../player/shuffleTracks";
-import { isLocalPlaylist, LOCAL_IMAGE_PREFIX, refreshLocalPlaylists } from "../../player/localPlaylists";
+import { isLocalFilesOnlyPlaylist, isLocalPlaylist, isShareableTrack, LOCAL_IMAGE_PREFIX, refreshLocalPlaylists } from "../../player/localPlaylists";
 import { exportPlaylist } from "../../player/playlistTransfer";
 import { hidePlaylist, unhidePlaylist, useHiddenPlaylistIds } from "../settings/hiddenPlaylists";
 import {
@@ -174,7 +174,8 @@ export function PlaylistContextMenuProvider({
   const canCopyPlaylistUrl = Boolean(
     playlist
       && playlist.kind !== "liked-songs"
-      && playlist.id !== "LM",
+      && playlist.id !== "LM"
+      && !isLocalFilesOnlyPlaylist(playlist),
   );
 
   const getAlbumUrl = (album: Album): string => {
@@ -287,7 +288,16 @@ export function PlaylistContextMenuProvider({
       let shareUrl: string;
       if (isLocalPlaylist(playlist)) {
         const tracks = await libraryController.getPlaylistTracks(playlist);
-        shareUrl = generatePlaylistShareLink(playlist, tracks);
+        if (isLocalFilesOnlyPlaylist(playlist, tracks)) {
+          showToast("Local file playlists cannot be shared.");
+          return;
+        }
+        const shareableTracks = tracks.filter(isShareableTrack);
+        if (shareableTracks.length === 0) {
+          showToast("Local file playlists cannot be shared.");
+          return;
+        }
+        shareUrl = generatePlaylistShareLink(playlist, shareableTracks);
       } else {
         const spotifyUrl = await SpotifyService.getSharableLink({
           type: "playlist",

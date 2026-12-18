@@ -701,3 +701,35 @@ export async function getLocalPlaylistTrackPage(playlist: Playlist): Promise<Tra
 
   return { tracks: combinedTracks, hasMore: false };
 }
+
+export function isShareableTrack(track: Track | null | undefined): boolean {
+  if (!track) return false;
+  if (track.source === "local") return false;
+  if (track.id?.startsWith("local:") || track.id?.startsWith("local-")) return false;
+  if (
+    track.localPath &&
+    track.source !== "youtube" &&
+    track.source !== "soundcloud" &&
+    track.source !== "spotify"
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export function isLocalFilesOnlyPlaylist(
+  playlist: Playlist | null | undefined,
+  loadedTracks?: Track[],
+): boolean {
+  if (!playlist) return true;
+  if (playlist.id.startsWith(LOCAL_PLAYLIST_PREFIX)) {
+    const record = readLocalPlaylists().find((entry) => entry.id === playlist.id);
+    if (record && record.paths.length > 0) {
+      return true;
+    }
+  }
+  if (loadedTracks && loadedTracks.length > 0) {
+    return loadedTracks.every((track) => !isShareableTrack(track));
+  }
+  return false;
+}
