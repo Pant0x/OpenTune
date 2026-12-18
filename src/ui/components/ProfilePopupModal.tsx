@@ -815,7 +815,7 @@ export function ProfilePopupModal({
 
         {id === "top-tracks" && (
           <>
-            <div className="flex items-center justify-between gap-2 pr-10">
+            <div className="flex items-center justify-between gap-2 pr-16">
               <div className="flex items-baseline gap-1.5">
                 <span className="text-xs font-semibold text-foreground">Top tracks</span>
                 <span className="text-[11px] text-muted-foreground">Month</span>
@@ -861,7 +861,7 @@ export function ProfilePopupModal({
 
         {id === "liked-songs" && (
           <>
-            <div className="flex items-center justify-between gap-2 pr-10">
+            <div className="flex items-center justify-between gap-2 pr-16">
               <div className="flex items-center gap-1.5">
                 <span className="grid size-4 place-items-center rounded bg-[radial-gradient(circle_at_25%_20%,#ef4444_0%,#991b1b_65%,#450a0a_100%)] text-white">
                   <HeartActiveIcon size={9} />
@@ -912,7 +912,7 @@ export function ProfilePopupModal({
 
         {id === "pinned-playlists" && (
           <>
-            <div className="flex items-center justify-between gap-2 pr-10">
+            <div className="flex items-center justify-between gap-2 pr-16">
               <div className="flex items-baseline gap-1.5">
                 <span className="text-xs font-semibold text-foreground">Pinned playlists</span>
                 {playlists.length > 0 && (

@@ -95,7 +95,7 @@ const PINNED_SECTIONS: PinnedSectionSpec[] = [
   },
 ];
 
-const HOME_SHELVES_STORAGE_KEY = "opentune_home_shelves_v4";
+const HOME_SHELVES_STORAGE_KEY = "opentune_home_shelves_v5";
 
 interface PersistedHomeShelves {
   shelves: BrowseShelf[];
@@ -142,6 +142,23 @@ interface ListeningTasteProfile {
   albumListenCounts: Map<string, number>;
   tasteSeedKey: string;
   artistSignature: string;
+}
+
+function artistMatchesTarget(returnedArtist: string | undefined, targetArtist: string): boolean {
+  const retNorm = normalizeTextKey(returnedArtist);
+  const tgtNorm = normalizeTextKey(targetArtist);
+  if (!retNorm || !tgtNorm) return false;
+  if (retNorm === tgtNorm) return true;
+  const retPrimary = normalizeTextKey(extractPrimaryArtist(returnedArtist ?? ""));
+  return retPrimary === tgtNorm || retPrimary.includes(tgtNorm) || tgtNorm.includes(retPrimary);
+}
+
+function isValidRecommendedArtistName(artist: string | undefined): boolean {
+  const clean = (artist ?? "").trim();
+  if (!clean) return false;
+  if (/^(unknown artist|various artists|topic|auto-generated|soundcloud)$/i.test(clean)) return false;
+  if (/\.(com|net|org|ru|tv|gg)|♪|♫/i.test(clean)) return false;
+  return true;
 }
 
 function extractPrimaryArtist(artist: string): string {
@@ -562,14 +579,15 @@ export function HomePage({
             .flatMap((shelf) => shelf.tracks ?? [])
             .filter(isCleanMusicTrack);
 
-          // Discover outside/similar artists from related tracks (artists not already top in user's history)
+          // Discover outside/similar artists strictly from verified YouTube related tracks
           const topArtistLowerSet = new Set(currentProfile.topArtists.map((a) => a.toLowerCase()));
           const outsideArtists: string[] = [];
           const seenOutside = new Set<string>();
           for (const tr of relatedTracksPool) {
+            if (!isValidRecommendedArtistName(tr.artist)) continue;
             const pa = extractPrimaryArtist(tr.artist || "");
             const key = pa.toLowerCase();
-            if (!pa || !key || topArtistLowerSet.has(key) || seenOutside.has(key)) continue;
+            if (!pa || !key || pa.length < 2 || topArtistLowerSet.has(key) || seenOutside.has(key)) continue;
             seenOutside.add(key);
             outsideArtists.push(pa);
             if (outsideArtists.length >= 4) break;
@@ -647,7 +665,7 @@ export function HomePage({
                   }
                 }
 
-                // 2. For you — clean recommended singles/tracks from listened artists AND outside/similar artists (no history/old tracks!)
+                // 2. For you — Queue-style clean tracks from listened artists AND verified similar artists (no junk / no history)
                 if (sec.id === "for-you") {
                   const discoveryArtists = Array.from(
                     new Set([...currentProfile.topArtists.slice(0, 3), ...outsideArtists.slice(0, 2)]),
@@ -655,23 +673,35 @@ export function HomePage({
 
                   const searchResults = discoveryArtists.length > 0
                     ? await Promise.all(
-                        discoveryArtists.map((artistName) =>
-                          searchController.searchCategory(`${artistName} official audio`, "song").catch(() => null),
-                        ),
+                        discoveryArtists.map(async (artistName) => {
+                          const res = await searchController.searchCategory(artistName, "song").catch(() => null);
+                          // Strictly verify the returned artist matches the queried artist (no random uploads!)
+                          return (res?.tracks ?? []).filter(
+                            (t) => isValidRecommendedArtistName(t.artist) && artistMatchesTarget(t.artist, artistName),
+                          );
+                        }),
                       )
                     : [];
 
-                  const candidateTracks = [
-                    ...relatedTracksPool,
-                    ...searchResults.flatMap((r) => r?.tracks ?? []),
-                  ];
+                  const verifiedRelated = relatedTracksPool.filter(
+                    (t) => isValidRecommendedArtistName(t.artist) && Boolean(t.artworkUrl),
+                  );
+
+                  // Interleave verified artist tracks + verified related tracks (Queue-style diversity)
+                  const buckets: Track[][] = [...searchResults, verifiedRelated];
+                  const candidateTracks: Track[] = [];
+                  for (let round = 0; round < 10; round++) {
+                    for (const bucket of buckets) {
+                      if (bucket[round]) candidateTracks.push(bucket[round]);
+                    }
+                  }
 
                   const freshTracks: Track[] = [];
                   const seenIds = new Set<string>();
                   const seenKeys = new Set<string>();
                   const perArtist = new Map<string, number>();
                   for (const t of candidateTracks) {
-                    if (!isCleanMusicTrack(t)) continue;
+                    if (!isCleanMusicTrack(t) || !t.artworkUrl) continue;
                     // Exclude ALL old / history / liked tracks!
                     if (currentProfile.knownTrackIds.has(t.id)) continue;
                     const tKey = trackIdentityKey(t);
@@ -701,28 +731,33 @@ export function HomePage({
                   }
                 }
 
-                // 3. Albums for you — recommended albums/EPs from outside/similar artists +
-                //    user's listened artists where user has NOT listened to > 3 songs from that album
+                // 3. Albums for you — strictly verified albums/EPs from listened artists (<= 3 songs heard) + verified outside artists
                 if (sec.id === "albums-for-you" && (currentProfile.topArtists.length > 0 || outsideArtists.length > 0)) {
                   const ownArtists = currentProfile.topArtists.slice(0, 3);
                   const recOutside = outsideArtists.slice(0, 3);
                   const [ownAlbumResults, outsideAlbumResults] = await Promise.all([
                     Promise.all(
-                      ownArtists.map((artistName) =>
-                        searchController.searchCategory(`${artistName} album ep`, "album").catch(() => null),
-                      ),
+                      ownArtists.map(async (artistName) => {
+                        const res = await searchController.searchCategory(artistName, "album").catch(() => null);
+                        return (res?.albums ?? []).filter(
+                          (alb) => isValidRecommendedArtistName(alb.artist) && artistMatchesTarget(alb.artist, artistName),
+                        );
+                      }),
                     ),
                     Promise.all(
-                      recOutside.map((artistName) =>
-                        searchController.searchCategory(`${artistName} album`, "album").catch(() => null),
-                      ),
+                      recOutside.map(async (artistName) => {
+                        const res = await searchController.searchCategory(artistName, "album").catch(() => null);
+                        return (res?.albums ?? []).filter(
+                          (alb) => isValidRecommendedArtistName(alb.artist) && artistMatchesTarget(alb.artist, artistName),
+                        );
+                      }),
                     ),
                   ]);
 
                   const ownFiltered: Album[] = [];
                   const seenAlbIds = new Set<string>();
-                  for (const res of ownAlbumResults) {
-                    for (const alb of res?.albums ?? []) {
+                  for (const list of ownAlbumResults) {
+                    for (const alb of list) {
                       if (!alb?.id || seenAlbIds.has(alb.id)) continue;
                       const normTitle = normalizeTextKey(alb.title);
                       const listenedCount = currentProfile.albumListenCounts.get(normTitle) ?? 0;
@@ -734,8 +769,8 @@ export function HomePage({
                   }
 
                   const outsideAlbums: Album[] = [];
-                  for (const res of outsideAlbumResults) {
-                    for (const alb of res?.albums ?? []) {
+                  for (const list of outsideAlbumResults) {
+                    for (const alb of list) {
                       if (!alb?.id || seenAlbIds.has(alb.id)) continue;
                       seenAlbIds.add(alb.id);
                       outsideAlbums.push(alb);
