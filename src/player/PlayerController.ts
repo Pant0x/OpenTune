@@ -16,7 +16,7 @@ import { resetTransientSpeedPitchReverbIfNeeded } from "../ui/settings/audioEffe
 import {
   buildOpenTuneAlbumWebUrl,
   buildOpenTuneArtistWebUrl,
-  buildOpenTuneTrackWebUrl,
+  buildSmartTrackShareUrl,
 } from "../datasource/youtube/links";
 import {
   MAX_CROSSFADE_SEC,
@@ -138,8 +138,8 @@ function normalizePlaybackOrderMode(mode: unknown): PlaybackOrderMode {
 }
 
 function getYouTubeMusicTrackUrl(track: Track): string | undefined {
-  if (track.source !== "youtube" || !track.id) return undefined;
-  return buildOpenTuneTrackWebUrl(track.id);
+  if (!track.id || track.source === "local") return undefined;
+  return buildSmartTrackShareUrl(track);
 }
 
 function cleanArtistText(name?: string): string {
@@ -164,12 +164,14 @@ function sanitizeTrackArtists(track: Track): Track {
 }
 
 function getYouTubeMusicArtistUrl(track: Track): string | undefined {
-  if (track.source !== "youtube") return undefined;
-
   const artistId = track.artists?.find((artist) => artist.id)?.id;
-  if (!artistId) return undefined;
-
-  return buildOpenTuneArtistWebUrl(artistId);
+  if (track.source === "youtube" && artistId?.startsWith("UC")) {
+    return buildOpenTuneArtistWebUrl(artistId);
+  }
+  if (track.source === "soundcloud" && track.artist) {
+    return `https://soundcloud.com/search/people?q=${encodeURIComponent(track.artist)}`;
+  }
+  return undefined;
 }
 
 function getYouTubeMusicAlbumUrl(track: Track): string | undefined {

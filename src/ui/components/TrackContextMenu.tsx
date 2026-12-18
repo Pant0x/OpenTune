@@ -31,7 +31,7 @@ import {
 } from "../../player/playerStore";
 import { TrackArtwork } from "./TrackArtwork";
 import { SpotifyScannableModal } from "./player/SpotifyScannableModal";
-import { buildOpenTuneTrackWebUrl } from "../../datasource/youtube/links";
+import { buildSmartTrackShareUrl } from "../../datasource/youtube/links";
 import { isGuestRestricted, promptAccountSignIn } from "../../lib/guestMode";
 import { cn } from "@/lib/utils";
 import { Loader } from "@/components/motion/loader";
@@ -332,13 +332,18 @@ export function TrackContextMenuProvider({
     try {
       const shareUrl =
         selectedTrack.source === "youtube" && selectedTrack.id
-          ? buildOpenTuneTrackWebUrl(selectedTrack.id)
-          : await SpotifyService.getSharableLink({
-              type: "track",
-              title: selectedTrack.title,
-              artist: selectedTrack.artist,
-              id: selectedTrack.id,
-            });
+          ? buildSmartTrackShareUrl(selectedTrack)
+          : selectedTrack.source === "soundcloud"
+            ? buildSmartTrackShareUrl(selectedTrack)
+            : selectedTrack.source === "local"
+              ? buildSmartTrackShareUrl(selectedTrack)
+              : await SpotifyService.getSharableLink({
+                  type: "track",
+                  title: selectedTrack.title,
+                  artist: selectedTrack.artist,
+                  id: selectedTrack.spotifyId || selectedTrack.id,
+                  fallbackUrl: buildSmartTrackShareUrl(selectedTrack),
+                });
       await navigator.clipboard.writeText(shareUrl);
       showToast("Track link copied");
     } catch {

@@ -1101,6 +1101,16 @@ export default function App() {
     playerUIStore.setLyricsOpen(false);
 
     const trimmed = query.trim();
+    if (/^https?:\/\/(?:www\.)?soundcloud\.com\/([^/?#]+)\/([^/?#]+)/i.test(trimmed)) {
+      const m = /^https?:\/\/(?:www\.)?soundcloud\.com\/([^/?#]+)\/([^/?#]+)/i.exec(trimmed);
+      if (m && m[1] !== "search") {
+        const readableQuery = decodeURIComponent(`${m[2]} ${m[1]}`).replace(/[-_]+/g, " ").trim();
+        if (readableQuery) {
+          runSearch(readableQuery);
+          return;
+        }
+      }
+    }
     if (
       looksLikeOpenTuneLink(trimmed)
       || looksLikeYouTubeLink(trimmed)

@@ -40,6 +40,8 @@ export interface Track {
   streamUrl?: string;
   /** Present when matched or sourced from Spotify catalog (for source badge / sharing). */
   spotifyId?: string;
+  /** Canonical external permalink URL (e.g. SoundCloud permalink_url or Spotify track URL). */
+  externalUrl?: string;
 }
 
 export interface LyricWord {

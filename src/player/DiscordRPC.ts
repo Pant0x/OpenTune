@@ -36,6 +36,8 @@ const TRUSTED_PRESENCE_LINK_HOSTS = new Set([
   "youtube.com",
   "www.youtube.com",
   "open.spotify.com",
+  "soundcloud.com",
+  "www.soundcloud.com",
   "github.com",
 ]);
 

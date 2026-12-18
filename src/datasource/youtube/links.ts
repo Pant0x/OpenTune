@@ -1,4 +1,4 @@
-import type { ResolvedLink } from "../types";
+import type { ResolvedLink, Track } from "../types";
 
 /**
  * Reads a YouTube or YouTube Music link without touching the network.
@@ -185,6 +185,46 @@ export function buildOpenTuneArtistWebUrl(artistId: string): string {
 export function buildOpenTunePlaylistWebUrl(playlistId: string): string {
   const clean = playlistId.replace(/^VL/, "");
   return `${OPENTUNE_WEB_ORIGIN}/playlist?list=${encodeURIComponent(clean)}`;
+}
+
+/**
+ * Builds the best universal share link for any track source:
+ * - YouTube -> https://music.youtube.com/watch?v=...
+ * - SoundCloud -> canonical permalink (or SoundCloud search fallback)
+ * - Spotify -> https://open.spotify.com/track/... (or Spotify search fallback)
+ * - Local -> YouTube Music search by title & artist
+ */
+export function buildSmartTrackShareUrl(track: Track): string {
+  const cleanQuery = `${track.title || ""} ${track.artist || ""}`.trim();
+  if (track.source === "youtube" && track.id && isVideoId(track.id)) {
+    return buildOpenTuneTrackWebUrl(track.id);
+  }
+  if (track.source === "soundcloud") {
+    if (track.externalUrl && /^https?:\/\//i.test(track.externalUrl)) {
+      return track.externalUrl;
+    }
+    return cleanQuery
+      ? `https://soundcloud.com/search/sounds?q=${encodeURIComponent(cleanQuery)}`
+      : "https://soundcloud.com";
+  }
+  if (track.source === "spotify" || track.spotifyId) {
+    if (track.externalUrl && /^https?:\/\//i.test(track.externalUrl)) {
+      return track.externalUrl;
+    }
+    const rawSp = (track.spotifyId || track.id || "").replace(/^spotify:(?:track:)?/i, "");
+    if (/^[A-Za-z0-9]{22}$/.test(rawSp)) {
+      return `https://open.spotify.com/track/${rawSp}`;
+    }
+    return cleanQuery
+      ? `https://open.spotify.com/search/${encodeURIComponent(cleanQuery)}`
+      : "https://open.spotify.com";
+  }
+  if (track.externalUrl && /^https?:\/\//i.test(track.externalUrl)) {
+    return track.externalUrl;
+  }
+  return cleanQuery
+    ? `${OPENTUNE_WEB_ORIGIN}/search?q=${encodeURIComponent(cleanQuery)}`
+    : OPENTUNE_WEB_ORIGIN;
 }
 
 export function looksLikeOpenTuneLink(input: string): boolean {

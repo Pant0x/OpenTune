@@ -580,8 +580,11 @@ export function AlbumView({
     if (!album) return;
     try {
       const id = album.playlistId || album.id;
+      const isExternalId =
+        Boolean(id) &&
+        (id.startsWith("spotify:") || id.startsWith("sc:") || id.startsWith("sc_"));
       let shareUrl: string | null = null;
-      if (id && !id.startsWith("spotify:")) {
+      if (id && !isExternalId) {
         shareUrl = buildOpenTuneAlbumWebUrl(id);
       } else if (album.id.startsWith("spotify:album:")) {
         shareUrl = `https://open.spotify.com/album/${album.id.replace("spotify:album:", "")}`;
@@ -592,7 +595,9 @@ export function AlbumView({
         shareUrl = await SpotifyService.searchAlbumUrl(album.title, album.artist).catch(() => null);
       }
       if (!shareUrl) {
-        shareUrl = buildOpenTuneAlbumWebUrl(id);
+        shareUrl = !isExternalId && id
+          ? buildOpenTuneAlbumWebUrl(id)
+          : `https://soundcloud.com/search?q=${encodeURIComponent(`${album.title} ${album.artist}`.trim())}`;
       }
       await navigator.clipboard.writeText(shareUrl);
       setToast("OpenTune album link copied");

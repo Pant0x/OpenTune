@@ -60,7 +60,7 @@ import { mergeArtistReleases } from "./mergedReleases";
 import { logInternalError } from "../../internal/logging";
 import {
   buildOpenTuneArtistWebUrl,
-  buildOpenTuneTrackWebUrl,
+  buildSmartTrackShareUrl,
 } from "../../datasource/youtube/links";
 
 type ReleaseFilter = "all" | "album" | "singles_eps";
@@ -434,7 +434,8 @@ export function ArtistView({
 
   const copyArtistShareLink = async () => {
     if (!displayedArtist) return;
-    let shareUrl = displayedArtist.id && !displayedArtist.id.startsWith("spotify:")
+    const isYtArtist = Boolean(displayedArtist.id && displayedArtist.id.startsWith("UC"));
+    let shareUrl = isYtArtist
       ? buildOpenTuneArtistWebUrl(displayedArtist.id)
       : spotifyOverview?.spotifyId
         ? getSpotifyShareUrl("artist", spotifyOverview.spotifyId)
@@ -443,7 +444,9 @@ export function ArtistView({
       shareUrl = await SpotifyService.searchArtistUrl(displayedArtist.name).catch(() => null);
     }
     if (!shareUrl) {
-      shareUrl = buildOpenTuneArtistWebUrl(displayedArtist.id);
+      shareUrl = isYtArtist
+        ? buildOpenTuneArtistWebUrl(displayedArtist.id)
+        : `https://soundcloud.com/search/people?q=${encodeURIComponent(displayedArtist.name)}`;
     }
     try {
       await navigator.clipboard.writeText(shareUrl);
@@ -456,7 +459,7 @@ export function ArtistView({
   const copySongShareLink = async (item: PopularSongItem) => {
     if (item.rawTrack?.id) {
       try {
-        await navigator.clipboard.writeText(buildOpenTuneTrackWebUrl(item.rawTrack.id));
+        await navigator.clipboard.writeText(buildSmartTrackShareUrl(item.rawTrack));
         showToast("OpenTune song link copied");
         return;
       } catch {

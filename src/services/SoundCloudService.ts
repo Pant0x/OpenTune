@@ -159,6 +159,7 @@ function toSoundCloudTrack(raw: any): Track | null {
     durationSec: durationSec > 0 ? durationSec : undefined,
     duration: durationSec > 0 ? formatDurationSec(durationSec) : undefined,
     artworkUrl,
+    externalUrl: typeof raw.permalink_url === "string" ? raw.permalink_url : undefined,
     isExplicit: publisherMeta?.explicit === true ? true : undefined,
     viewCount: typeof raw.playback_count === "number" && raw.playback_count >= 0
       ? raw.playback_count

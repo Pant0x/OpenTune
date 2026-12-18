@@ -16,6 +16,7 @@ import {
   buildOpenTuneProfileLink,
   buildOpenTuneTrackDeepLink,
   buildOpenTuneTrackWebUrl,
+  buildSmartTrackShareUrl,
   isVideoId,
   looksLikeOpenTuneLink,
   looksLikeYouTubeLink,
@@ -160,5 +161,25 @@ check(otAlbumParsed?.kind === "album" && otAlbumParsed.id === "MPREb_abc123", "p
 const profileLink = buildOpenTuneProfileLink({ handle: "pvnt0", username: "Panto" });
 const parsedProfile = parseOpenTuneProfileLink(profileLink);
 check(parsedProfile?.handle === "pvnt0" && parsedProfile?.username === "Panto", "parses OpenTune profile link");
+check(
+  buildSmartTrackShareUrl({
+    id: "sc:12345",
+    source: "soundcloud",
+    title: "Test",
+    artist: "Yeat",
+    externalUrl: "https://soundcloud.com/yeat/test",
+  }) === "https://soundcloud.com/yeat/test",
+  "shares SoundCloud permalink directly",
+);
+check(
+  buildSmartTrackShareUrl({
+    id: "123",
+    source: "spotify",
+    spotifyId: "4cOdK2wGLETKBW3PvgPWqT",
+    title: "Test",
+    artist: "Artist",
+  }) === "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT",
+  "shares Spotify track URL directly",
+);
 
 console.log("links.check.ts OK");

@@ -787,12 +787,22 @@ class SpotifyServiceManager {
     id?: string;
     fallbackUrl?: string;
   }): Promise<string> {
+    const isScId = Boolean(entity.id?.startsWith("sc:") || entity.id?.startsWith("sc_"));
+    const isYtId = Boolean(
+      entity.id &&
+      !isScId &&
+      !entity.id.startsWith("spotify:") &&
+      !entity.id.startsWith("local:") &&
+      !entity.id.startsWith("local-"),
+    );
+    const searchQuery = `${entity.title || ""} ${entity.artist || ""}`.trim();
     const fallback = entity.fallbackUrl
-      || (entity.type === "track" && entity.id ? `https://music.youtube.com/watch?v=${entity.id}` : undefined)
-      || (entity.type === "album" && entity.id ? `https://music.youtube.com/browse/${entity.id}` : undefined)
-      || (entity.type === "artist" && entity.id ? `https://music.youtube.com/channel/${entity.id}` : undefined)
-      || (entity.type === "playlist" && entity.id ? `https://music.youtube.com/playlist?list=${entity.id.replace(/^VL/, "")}` : undefined)
-      || "https://music.youtube.com";
+      || (entity.type === "track" && isYtId && entity.id ? `https://music.youtube.com/watch?v=${entity.id}` : undefined)
+      || (entity.type === "album" && isYtId && entity.id ? `https://music.youtube.com/browse/${entity.id}` : undefined)
+      || (entity.type === "artist" && isYtId && entity.id ? `https://music.youtube.com/channel/${entity.id}` : undefined)
+      || (entity.type === "playlist" && isYtId && entity.id ? `https://music.youtube.com/playlist?list=${entity.id.replace(/^VL/, "")}` : undefined)
+      || (isScId && searchQuery ? `https://soundcloud.com/search?q=${encodeURIComponent(searchQuery)}` : undefined)
+      || (searchQuery ? `https://music.youtube.com/search?q=${encodeURIComponent(searchQuery)}` : "https://music.youtube.com");
 
     const spotifyPromise = (async () => {
       switch (entity.type) {
