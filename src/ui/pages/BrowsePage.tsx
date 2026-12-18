@@ -31,7 +31,6 @@ const SURFACES: Array<{ value: BrowseTab; label: string }> = [
   { value: "explore", label: "Explore" },
   { value: "charts", label: "Charts" },
   { value: "moods", label: "Moods & genres" },
-  { value: "podcasts", label: "Podcasts" },
   { value: "downloads", label: "Downloads" },
 ];
 

@@ -9,7 +9,6 @@ import { TrackRow } from "./TrackRow";
 import { useNowPlaying } from "../hooks/useNowPlaying";
 import { usePlaylistContextMenu } from "./PlaylistContextMenu";
 import { useTrackContextMenu } from "./TrackContextMenu";
-import { playerUIStore } from "../stores/playerUIStore";
 
 function VideoCard({
   track,
@@ -43,7 +42,7 @@ function VideoCard({
       role="button"
       tabIndex={0}
     >
-      <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-card shadow-md ring-1 ring-white/5">
+      <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-card shadow-md">
         <TrackArtwork
           className="size-full object-cover transition-transform duration-500 group-hover:scale-105"
           artworkUrl={track.artworkUrl}
@@ -192,19 +191,7 @@ function BrowseShelfSection({
   const cardsScrollRef = useRef<HTMLDivElement>(null);
   const artistsScrollRef = useRef<HTMLDivElement>(null);
 
-  const isVideoShelf =
-    shelf.title.toLowerCase().includes("music video") ||
-    shelf.title.toLowerCase().includes("video clip") ||
-    shelf.title.toLowerCase().includes("video clips") ||
-    shelf.title.toLowerCase().includes("live performance") ||
-    shelf.title.toLowerCase().includes("live concert") ||
-    shelf.title.toLowerCase().includes("podcast") ||
-    shelf.title.toLowerCase().includes("episode") ||
-    shelf.title.toLowerCase().includes("بودكاست") ||
-    shelf.title.toLowerCase().includes("حلقات") ||
-    shelf.title.toLowerCase().includes("كليبات") ||
-    shelf.title.toLowerCase().includes("فيديو كليب") ||
-    (shelf.tracks.length > 0 && shelf.tracks.every((t) => t.isVideo));
+  const isVideoShelf = false;
 
   const scrollTracks = (direction: "left" | "right") => {
     if (!tracksScrollRef.current) return;
@@ -228,11 +215,6 @@ function BrowseShelfSection({
 
   const playShelfTrack = (shelfTracks: Track[], track: Track) => {
     void playerController.playTrackById(track.id, shelfTracks, true);
-    if (isVideoShelf || track.isVideo) {
-      playerUIStore.setLyricsMediaMode("video");
-      playerUIStore.setLyricsOpen(true);
-      playerUIStore.setNowPlayingFullscreen(false);
-    }
   };
 
   const hasTracks = shelf.tracks.length > 0;

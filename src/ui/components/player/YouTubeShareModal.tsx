@@ -1,6 +1,10 @@
 import { useRef, useState } from "react";
 import { cn, formatMinutesSeconds } from "@/lib/utils";
 import { CloseIcon } from "@/ui/icons";
+import {
+  buildOpenTuneTrackDeepLink,
+  buildOpenTuneTrackWebUrl,
+} from "../../../datasource/youtube/links";
 
 interface YouTubeShareModalProps {
   isOpen: boolean;
@@ -24,6 +28,7 @@ export function YouTubeShareModal({
   videoTitle,
   currentTimeSec = 0,
 }: YouTubeShareModalProps) {
+  const [linkTarget, setLinkTarget] = useState<"opentune" | "desktop" | "youtube">("opentune");
   const [startAt, setStartAt] = useState(false);
   const [copied, setCopied] = useState(false);
   const carouselRef = useRef<HTMLDivElement>(null);
@@ -47,8 +52,22 @@ export function YouTubeShareModal({
   if (!isOpen) return null;
 
   const currentSeconds = Math.max(0, Math.floor(currentTimeSec));
-  const baseUrl = `https://youtu.be/${videoId}`;
-  const shareUrl = startAt && currentSeconds > 0 ? `${baseUrl}?t=${currentSeconds}` : baseUrl;
+  const ytBaseUrl = `https://youtu.be/${videoId}`;
+  const ytShareUrl = startAt && currentSeconds > 0 ? `${ytBaseUrl}?t=${currentSeconds}` : ytBaseUrl;
+  const openTuneWebUrl = buildOpenTuneTrackWebUrl(
+    videoId,
+    startAt && currentSeconds > 0 ? currentSeconds : undefined,
+  );
+  const openTuneDeepLink = buildOpenTuneTrackDeepLink(
+    videoId,
+    startAt && currentSeconds > 0 ? currentSeconds : undefined,
+  );
+  const shareUrl =
+    linkTarget === "desktop"
+      ? openTuneDeepLink
+      : linkTarget === "youtube"
+        ? ytShareUrl
+        : openTuneWebUrl;
 
   const handleCopy = async () => {
     try {
@@ -173,7 +192,41 @@ export function YouTubeShareModal({
       >
         {/* Header */}
         <div className="flex items-center justify-between">
-          <h3 className="text-lg font-bold">Share</h3>
+          <div className="flex items-center gap-3">
+            <h3 className="text-lg font-bold">Share</h3>
+            <div className="flex items-center rounded-full bg-white/5 p-0.5 border border-white/10 text-[11px] font-medium">
+              <button
+                type="button"
+                onClick={() => setLinkTarget("opentune")}
+                className={cn(
+                  "rounded-full px-2.5 py-1 transition-colors cursor-pointer",
+                  linkTarget === "opentune" ? "bg-white text-black font-semibold" : "text-white/65 hover:text-white",
+                )}
+              >
+                OpenTune
+              </button>
+              <button
+                type="button"
+                onClick={() => setLinkTarget("desktop")}
+                className={cn(
+                  "rounded-full px-2.5 py-1 transition-colors cursor-pointer",
+                  linkTarget === "desktop" ? "bg-white text-black font-semibold" : "text-white/65 hover:text-white",
+                )}
+              >
+                Desktop App
+              </button>
+              <button
+                type="button"
+                onClick={() => setLinkTarget("youtube")}
+                className={cn(
+                  "rounded-full px-2.5 py-1 transition-colors cursor-pointer",
+                  linkTarget === "youtube" ? "bg-white text-black font-semibold" : "text-white/65 hover:text-white",
+                )}
+              >
+                YouTube
+              </button>
+            </div>
+          </div>
           <button
             type="button"
             onClick={onClose}

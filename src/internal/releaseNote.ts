@@ -23,7 +23,7 @@ import { getAppSetting, setAppSetting } from "./appSettings";
  */
 const SEEN_VERSION_KEY = "release-note-seen-version";
 
-export const RELEASE_NOTE_BODY = `**Web & Desktop** — OpenTune is now live on the web at https://opentunex.vercel.app/ with complete cross-platform support.
+export const RELEASE_NOTE_BODY = `**OpenTune Desktop** — OpenTune source & releases are hosted on GitHub at https://github.com/Pant0x/OpenTune.
 **Lyrics** — authentic, uncensored lyrics engine that automatically unmasks asterisks and preserves full song lyrics.
 **Quran & Spiritual** — dedicated Quran mood section featuring renowned reciters, complete Surahs, and 24/7 Makkah Live HD broadcast.
 **YouTube Library** — real-time YouTube Music account library sync, personalized playlists, albums, and video clips.

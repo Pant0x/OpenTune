@@ -15,6 +15,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -123,9 +124,11 @@ export function Tooltip({
   const [coords, setCoords] = useState<{ top: number; left: number } | null>(
     null,
   );
+  const [nudge, setNudge] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const id = useId();
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const anchorRef = useRef<HTMLSpanElement>(null);
+  const tooltipOuterRef = useRef<HTMLSpanElement>(null);
   const reduce = useReducedMotion();
   const canHover = useHoverCapable();
 
@@ -182,6 +185,47 @@ export function Tooltip({
     };
   }, [open, place]);
 
+  // Clamp tooltip inside viewport bounds so labels near window edges never clip.
+  useLayoutEffect(() => {
+    if (!open || !coords) {
+      setNudge({ x: 0, y: 0 });
+      return;
+    }
+    const outer = tooltipOuterRef.current;
+    if (!outer) return;
+    const w = outer.offsetWidth;
+    const h = outer.offsetHeight;
+    if (!w || !h) return;
+
+    const PAD = 8;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+
+    let boxLeft = coords.left;
+    let boxTop = coords.top;
+    if (side === "top") {
+      boxLeft -= w / 2;
+      boxTop -= h;
+    } else if (side === "bottom") {
+      boxLeft -= w / 2;
+    } else if (side === "left") {
+      boxLeft -= w;
+      boxTop -= h / 2;
+    } else {
+      boxTop -= h / 2;
+    }
+
+    let dx = 0;
+    let dy = 0;
+    if (boxLeft < PAD) dx = PAD - boxLeft;
+    else if (boxLeft + w > vw - PAD) dx = vw - PAD - (boxLeft + w);
+
+    if (boxTop < PAD) dy = PAD - boxTop;
+    else if (boxTop + h > vh - PAD) dy = vh - PAD - (boxTop + h);
+
+    setNudge((prev) => (prev.x === dx && prev.y === dy ? prev : { x: dx, y: dy }));
+  }, [open, coords, side, content]);
+
   const variants = useMemo(
     () => (reduce ? REDUCED_VARIANTS : buildVariants(side)),
     [reduce, side],
@@ -213,11 +257,12 @@ export function Tooltip({
             <AnimatePresence>
               {open && coords ? (
                 <span
+                  ref={tooltipOuterRef}
                   aria-hidden
                   className="pointer-events-none fixed z-[9999]"
                   style={{
-                    top: coords.top,
-                    left: coords.left,
+                    top: coords.top + nudge.y,
+                    left: coords.left + nudge.x,
                     transform: anchorTransform[side],
                   }}
                 >

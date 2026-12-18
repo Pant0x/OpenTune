@@ -12,6 +12,8 @@ import {
 
 const LOCAL_FOLDER_STORAGE_KEY = "amber-local-music-folder-v1";
 const LOCAL_FOLDER_CHANGE_EVENT = "amber-local-folder-changed";
+const LOCAL_FILES_STORAGE_KEY = "opentune-local-audio-files-v1";
+const LOCAL_FILES_CHANGE_EVENT = "opentune-local-files-changed";
 
 interface LocalAudioFile {
   path: string;
@@ -138,6 +140,100 @@ export async function scanLocalMusicFolder(folderPath?: string | null): Promise<
 
 export function getCachedLocalTracks(): Track[] {
   return cachedScannedTracks;
+}
+
+export function getAddedLocalFilePaths(): string[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(LOCAL_FILES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((p): p is string => typeof p === "string" && p.length > 0) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeAddedLocalFilePaths(paths: string[]): void {
+  if (typeof window === "undefined") return;
+  const unique = Array.from(new Set(paths.map((p) => p.trim()).filter(Boolean)));
+  try {
+    localStorage.setItem(LOCAL_FILES_STORAGE_KEY, JSON.stringify(unique));
+  } catch {}
+  void setAppSetting(LOCAL_FILES_STORAGE_KEY, unique);
+  window.dispatchEvent(new CustomEvent(LOCAL_FILES_CHANGE_EVENT));
+  notify();
+}
+
+export async function hydrateLocalMusicFiles(): Promise<void> {
+  const stored = await getAppSetting<string[]>(LOCAL_FILES_STORAGE_KEY);
+  if (Array.isArray(stored) && stored.length > 0) {
+    try {
+      localStorage.setItem(LOCAL_FILES_STORAGE_KEY, JSON.stringify(stored));
+    } catch {}
+    window.dispatchEvent(new CustomEvent(LOCAL_FILES_CHANGE_EVENT));
+    notify();
+  }
+}
+
+export async function addLocalMusicFilePaths(paths: string[]): Promise<Track[]> {
+  const current = getAddedLocalFilePaths();
+  const next = Array.from(new Set([...current, ...paths.map((p) => p.trim()).filter(Boolean)]));
+  writeAddedLocalFilePaths(next);
+  return scanAddedLocalFiles(next);
+}
+
+export function removeLocalMusicFilePath(filePath: string): void {
+  const current = getAddedLocalFilePaths();
+  writeAddedLocalFilePaths(current.filter((p) => p !== filePath));
+}
+
+export async function scanAddedLocalFiles(paths?: string[]): Promise<Track[]> {
+  const list = paths ?? getAddedLocalFilePaths();
+  if (!list.length) return [];
+  try {
+    const files = await invoke<LocalAudioFile[]>("local_audio_scan", { paths: list });
+    return files.map(localAudioFileToTrack);
+  } catch (err) {
+    console.error("Failed to scan added local audio files:", err);
+    return [];
+  }
+}
+
+function subscribeFiles(callback: () => void) {
+  listeners.add(callback);
+  window.addEventListener(LOCAL_FILES_CHANGE_EVENT, callback);
+  window.addEventListener("storage", callback);
+  return () => {
+    listeners.delete(callback);
+    window.removeEventListener(LOCAL_FILES_CHANGE_EVENT, callback);
+    window.removeEventListener("storage", callback);
+  };
+}
+
+let cachedRawFiles = "";
+let cachedParsedFiles: string[] = [];
+
+function getStableAddedLocalFilePaths(): string[] {
+  if (typeof window === "undefined") return cachedParsedFiles;
+  const raw = localStorage.getItem(LOCAL_FILES_STORAGE_KEY) || "[]";
+  if (raw === cachedRawFiles) return cachedParsedFiles;
+  cachedRawFiles = raw;
+  try {
+    const parsed = JSON.parse(raw);
+    cachedParsedFiles = Array.isArray(parsed) ? parsed.filter((p): p is string => typeof p === "string" && p.length > 0) : [];
+  } catch {
+    cachedParsedFiles = [];
+  }
+  return cachedParsedFiles;
+}
+
+export function useAddedLocalFilePaths(): string[] {
+  return useSyncExternalStore(
+    subscribeFiles,
+    getStableAddedLocalFilePaths,
+    () => cachedParsedFiles,
+  );
 }
 
 /**

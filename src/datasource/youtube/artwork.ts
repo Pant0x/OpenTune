@@ -180,10 +180,15 @@ export function getArtworkUrlCandidates(url?: string, size?: number | null): str
     candidates.push(normalized);
   }
 
-  // 3. If it's a YouTube video thumbnail, prioritize resolution ladder (maxres -> sd -> hq -> mq -> default)
+  // 3. If it's a YouTube video thumbnail: keep the Innertube/signed original first when it already
+  // carries an explicit CDN crop (`?sqp=`) or non-maxres filename, because un-signed `maxresdefault.jpg`
+  // / `sddefault.jpg` return 404 or 120x90 grey placeholders on many fan/unreleased uploads.
   const ytVideoMatch = normalized.match(/(?:i\d?\.ytimg\.com|img\.youtube\.com)\/vi(?:_webp)?\/([A-Za-z0-9_-]{11})/i);
   if (ytVideoMatch?.[1]) {
     const videoId = ytVideoMatch[1];
+    if (normalized.includes("sqp=") || !/\/maxresdefault(?:\.[a-z]+)?(?:$|\?)/i.test(normalized)) {
+      candidates.push(normalized);
+    }
     candidates.push(`https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg`);
     candidates.push(`https://i.ytimg.com/vi/${videoId}/sddefault.jpg`);
     candidates.push(`https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`);

@@ -1,4 +1,5 @@
 import { memo, useMemo } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import { cn } from "@/lib/utils";
 import { useArtworkDominantColor } from "../hooks/useArtworkDominantColor";
 import { useCoverAmbienceEnabled } from "../settings/coverAmbience";
@@ -63,23 +64,36 @@ export const CoverAmbienceCanvas = memo(function CoverAmbienceCanvas({
       )}
       aria-hidden="true"
     >
-      {/* Base blurred artwork backdrop */}
+      {/* Base blurred artwork backdrop (smooth crossfade on track change) */}
       {artworkUrl && (
-        <div
-          key={artworkUrl}
-          className={cn(
-            "absolute -inset-[35%] opacity-85 blur-[70px] saturate-[2.2] scale-135 transition-all duration-1000",
-            shouldAnimate && "lyrics-drift",
-          )}
-        >
-          <img
-            src={artworkUrl}
-            alt=""
-            className="size-full object-cover"
-            loading="lazy"
-            decoding="async"
-          />
-        </div>
+        shouldAnimate ? (
+          <div className="absolute -inset-[35%] scale-135 lyrics-drift">
+            <AnimatePresence mode="sync">
+              <motion.img
+                key={artworkUrl}
+                src={artworkUrl}
+                alt=""
+                initial={{ opacity: 0, scale: 1.08 }}
+                animate={{ opacity: 0.85, scale: 1.15 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 1.1, ease: "easeInOut" }}
+                className="absolute inset-0 size-full object-cover blur-[70px] saturate-[2.2]"
+                loading="lazy"
+                decoding="async"
+              />
+            </AnimatePresence>
+          </div>
+        ) : (
+          <div className="absolute -inset-[35%] opacity-85 blur-[70px] saturate-[2.2] scale-135">
+            <img
+              src={artworkUrl}
+              alt=""
+              className="size-full object-cover"
+              loading="lazy"
+              decoding="async"
+            />
+          </div>
+        )
       )}
 
       {/* Dynamic Ambient Mesh Blobs (Cover Ambience) */}

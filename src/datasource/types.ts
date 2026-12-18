@@ -1,8 +1,9 @@
-export type TrackSource = "youtube" | "local" | "spotify";
+export type TrackSource = "youtube" | "local" | "spotify" | "soundcloud";
 
 export interface ArtistReference {
   id: string;
   name: string;
+  artworkUrl?: string;
 }
 
 export interface Track {
@@ -37,12 +38,22 @@ export interface Track {
   isVideo?: boolean;
   isLive?: boolean;
   streamUrl?: string;
+  /** Present when matched or sourced from Spotify catalog (for source badge / sharing). */
+  spotifyId?: string;
+}
+
+export interface LyricWord {
+  text: string;
+  startTimeSec: number;
+  endTimeSec: number;
+  isAdlib?: boolean;
 }
 
 export interface LyricLine {
   text: string;
   startTimeSec?: number;
   endTimeSec?: number;
+  words?: LyricWord[];
 }
 
 export type LyricsSourceStatus = "hit" | "miss" | "timeout" | "error" | "skipped";
@@ -58,12 +69,27 @@ export interface LyricsSourceAttempt {
   detail?: string;
 }
 
+export type LyricsSyncLevel = "plain" | "line" | "word" | "syllable";
+
+export interface LyricsAlternative {
+  sourceId: string;
+  sourceLabel: string;
+  syncLevel: LyricsSyncLevel;
+  lines: LyricLine[];
+  timing: "synced" | "estimated" | "none";
+  isWordSynced?: boolean;
+  autoIntroOffsetSec?: number;
+}
+
 export interface Lyrics {
   lines: LyricLine[];
   timing: "synced" | "estimated" | "none";
+  isWordSynced?: boolean;
   sourceLabel?: string;
   /** Which entry of the source table produced these lines. */
   sourceId?: string;
+  /** All fetched candidates so the user can switch providers live (1:1 Liner pill). */
+  alternatives?: LyricsAlternative[];
   /** What every source did on this lookup, in preference order. */
   attempts?: LyricsSourceAttempt[];
   /** Calculated intro time difference between YouTube playback and studio master. */
@@ -109,6 +135,9 @@ export interface Artist {
   /** The artist page's wide header image — a banner, only set when the source is landscape. */
   bannerUrl?: string;
   subscriberCount?: string;
+  followersCount?: number;
+  verified?: boolean;
+  bio?: string;
   isCreator?: boolean;
 }
 
@@ -304,5 +333,7 @@ export interface LibrarySnapshot {
  */
 export type RustAudioSource =
   | { kind: "stream"; url: string; mimeType: string; cookie?: string }
+  | { kind: "hls"; url: string; mimeType: string }
+  | { kind: "bytes"; bytesBase64: string; mimeType: string }
   | { kind: "offline"; trackId: string; mimeType: string }
   | { kind: "file"; path: string };

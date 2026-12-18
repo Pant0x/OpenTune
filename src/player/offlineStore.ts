@@ -15,20 +15,21 @@ import { getAppSetting, setAppSetting } from "../internal/appSettings";
 import { getDownloadQuality, type AudioQuality } from "../internal/audioQuality";
 import { tauriFetch } from "../datasource/youtube/tauriFetch";
 import { revokeOfflineBlobUrl } from "./offlinePlayback";
+import { isGuestRestricted, promptAccountSignIn } from "../lib/guestMode";
 
 const MANIFEST_KEY = "amber.offline-manifest.v1";
 const MAX_BYTES_KEY = "amber.offline-max-bytes.v1";
 
 function getOfflineDir(): string {
   try {
-    return getDownloadLocation() || "amber/downloads";
+    return getDownloadLocation() || "opentune/downloads";
   } catch {
-    return "amber/downloads";
+    return "opentune/downloads";
   }
 }
 
-/** Default ceiling for downloaded audio. Roughly 1,500 songs at typical bitrates. */
-export const DEFAULT_OFFLINE_MAX_BYTES = 8 * 1024 * 1024 * 1024;
+/** Default ceiling for downloaded audio (No limit = 512 GB). */
+export const DEFAULT_OFFLINE_MAX_BYTES = 512 * 1024 * 1024 * 1024;
 
 const DOWNLOAD_CONCURRENCY = 1;
 
@@ -246,6 +247,10 @@ export function setOfflineStreamResolver(resolver: StreamUrlResolver): void {
 
 export function queueDownload(track: Track): void {
   if (track.source === "local") return;
+  if (isGuestRestricted()) {
+    promptAccountSignIn();
+    return;
+  }
   if (state.entries[track.id] || state.queued.includes(track.id)) return;
   if (state.downloadingId === track.id) return;
 

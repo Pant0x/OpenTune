@@ -15,6 +15,8 @@ export interface FriendTrackInfo {
 export interface FriendActivity {
   id: string;
   username: string;
+  handle?: string;
+  discordHandle?: string;
   avatarUrl?: string;
   isPlaying: boolean;
   track?: FriendTrackInfo;
@@ -123,6 +125,8 @@ class FriendsListeningService {
                 newPeers.set(presence.userId, {
                   id: presence.userId,
                   username: presence.username || "OpenTune User",
+                  handle: presence.handle,
+                  discordHandle: presence.discordHandle,
                   avatarUrl: presence.avatarUrl,
                   isPlaying: Boolean(presence.isPlaying),
                   track: presence.track,
@@ -184,6 +188,8 @@ class FriendsListeningService {
       await this.realtimeChannel.track({
         userId: profile.id,
         username: profile.username,
+        handle: profile.handle,
+        discordHandle: profile.discordHandle,
         avatarUrl: profile.avatarUrl,
         isPlaying: this.isCurrentlyPlaying,
         track: track
@@ -263,26 +269,57 @@ class FriendsListeningService {
     });
   }
 
-  public addCustomFriend(name: string, avatarUrl?: string) {
-    const trimmed = name.trim();
-    if (!trimmed) return;
-
-    // Check if an online peer has this username
-    let livePeer: FriendActivity | undefined;
-    for (const peer of this.peerFriends.values()) {
-      if (peer.username.toLowerCase() === trimmed.toLowerCase()) {
-        livePeer = peer;
-        break;
-      }
+  private matchesTarget(
+    friend: FriendActivity,
+    target: { id?: string; handle?: string; username?: string },
+  ): boolean {
+    if (target.id && friend.id === target.id) return true;
+    const targetHandle = target.handle?.replace(/^@+/, "").trim().toLowerCase();
+    if (targetHandle) {
+      if (friend.handle?.toLowerCase() === targetHandle) return true;
+      if (friend.username.toLowerCase() === targetHandle) return true;
     }
+    const targetName = target.username?.trim().toLowerCase();
+    if (targetName && friend.username.toLowerCase() === targetName) return true;
+    return false;
+  }
+
+  public hasFriend(target: { id?: string; handle?: string; username?: string }): boolean {
+    return this.customFriends.some((f) => this.matchesTarget(f, target));
+  }
+
+  public findPeerOrFriend(target: { id?: string; handle?: string; username?: string }): FriendActivity | null {
+    for (const peer of this.peerFriends.values()) {
+      if (this.matchesTarget(peer, target)) return peer;
+    }
+    return this.customFriends.find((f) => this.matchesTarget(f, target)) ?? null;
+  }
+
+  public addCustomFriend(
+    name: string,
+    avatarUrl?: string,
+    extra?: { id?: string; handle?: string; discordHandle?: string },
+  ) {
+    const trimmed = name.trim();
+    const cleanHandle = extra?.handle?.replace(/^@+/, "").trim().toLowerCase();
+    if (!trimmed && !cleanHandle) return;
+    const displayName = trimmed || cleanHandle || "Friend";
+
+    const livePeer = this.findPeerOrFriend({
+      id: extra?.id,
+      handle: cleanHandle,
+      username: displayName,
+    });
 
     const newFriend: FriendActivity = {
-      id: livePeer ? livePeer.id : `friend-${Date.now()}`,
-      username: livePeer ? livePeer.username : trimmed,
+      id: extra?.id || livePeer?.id || `friend-${cleanHandle || Date.now()}`,
+      username: livePeer ? livePeer.username : displayName,
+      handle: cleanHandle || livePeer?.handle || displayName.toLowerCase().replace(/[^a-z0-9_.-]/g, ""),
+      discordHandle: extra?.discordHandle || livePeer?.discordHandle,
       avatarUrl:
         avatarUrl ||
         livePeer?.avatarUrl ||
-        `https://api.dicebear.com/7.x/identicon/svg?seed=${encodeURIComponent(trimmed)}`,
+        `https://api.dicebear.com/7.x/identicon/svg?seed=${encodeURIComponent(cleanHandle || displayName)}`,
       isPlaying: livePeer ? livePeer.isPlaying : false,
       track: livePeer?.track,
       context: livePeer?.context,
@@ -295,7 +332,7 @@ class FriendsListeningService {
     this.customFriends = [
       newFriend,
       ...this.customFriends.filter(
-        (f) => f.username.toLowerCase() !== trimmed.toLowerCase()
+        (f) => !this.matchesTarget(f, { id: newFriend.id, handle: newFriend.handle, username: newFriend.username }),
       ),
     ];
     saveStoredCustomFriends(this.customFriends);
@@ -303,6 +340,11 @@ class FriendsListeningService {
 
   public removeCustomFriend(id: string) {
     this.customFriends = this.customFriends.filter((f) => f.id !== id);
+    saveStoredCustomFriends(this.customFriends);
+  }
+
+  public removeFriendByTarget(target: { id?: string; handle?: string; username?: string }) {
+    this.customFriends = this.customFriends.filter((f) => !this.matchesTarget(f, target));
     saveStoredCustomFriends(this.customFriends);
   }
 }
@@ -325,7 +367,15 @@ export function useFriendsActivity() {
     settings,
     friends,
     setSettings: (patch: Partial<ListeningSettings>) => friendsListeningService.setSettings(patch),
-    addFriend: (name: string, avatarUrl?: string) => friendsListeningService.addCustomFriend(name, avatarUrl),
+    addFriend: (
+      name: string,
+      avatarUrl?: string,
+      extra?: { id?: string; handle?: string; discordHandle?: string },
+    ) => friendsListeningService.addCustomFriend(name, avatarUrl, extra),
     removeFriend: (id: string) => friendsListeningService.removeCustomFriend(id),
+    removeFriendByTarget: (target: { id?: string; handle?: string; username?: string }) =>
+      friendsListeningService.removeFriendByTarget(target),
+    hasFriend: (target: { id?: string; handle?: string; username?: string }) =>
+      friendsListeningService.hasFriend(target),
   };
 }

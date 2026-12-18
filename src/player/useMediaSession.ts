@@ -268,7 +268,7 @@ export function useMediaSession(
         try {
           navigator.mediaSession.setPositionState({
             duration,
-            playbackRate: 1,
+            playbackRate: Math.max(0.25, controller.getPlaybackRate() || 1),
             position,
           });
         } catch {

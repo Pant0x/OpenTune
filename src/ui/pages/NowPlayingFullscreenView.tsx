@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { motion } from "motion/react";
+import { useReduceMotion } from "../settings/renderEffects";
 import { cn, formatMinutesSeconds } from "@/lib/utils";
-import {
-  PlayActiveIcon,
-  RefreshIcon,
-} from "@/ui/icons";
+import { NowPlayingViewIcon, PlayActiveIcon } from "@/ui/icons";
+import { QueuePanel } from "../components/player/QueuePanel";
 import {
   libraryController,
   playerController,
@@ -13,26 +13,14 @@ import {
   usePlayerSessionSelector,
 } from "../../player/playerStore";
 import type { PlayerSession } from "../../player/PlayerController";
-import type { Track } from "../../datasource/types";
-import { playerUIStore, usePlayerUIState } from "../stores/playerUIStore";
+import type { Lyrics, LyricsAlternative, Track } from "../../datasource/types";
 import { SpotifyService, type SpotifyArtistOverview, type SpotifyTrackCredits } from "../../services/SpotifyService";
 import { SpotifyCreditsModal } from "../components/player/SpotifyCreditsModal";
 import { TrackArtwork } from "../components/TrackArtwork";
 import { useArtistNavigation } from "../components/ArtistLinks";
-import {
-  findActiveLineIndex,
-  getDynamicVocalMultiplier,
-  getLineProgress,
-  isAdlibLine,
-  isSyncedLyrics,
-} from "./lyricsTiming";
-import {
-  LyricLineView,
-  setLineSweepState,
-  updateLineWordsSweep,
-} from "../components/lyrics/LyricLineView";
-import { VideoPlayerView } from "../components/player/VideoPlayerView";
-import { getMediaCounterpart } from "../../datasource/youtube/videoService";
+import { isSyncedLyrics } from "./lyricsTiming";
+import { LinerLyricsCanvas } from "../components/lyrics/LinerLyricsCanvas";
+import { LyricsToolbar } from "../components/lyrics/LyricsToolbar";
 import { CoverAmbienceCanvas } from "../components/CoverAmbienceCanvas";
 import {
   isArtistFollowedLocally,
@@ -41,6 +29,7 @@ import {
 } from "../../player/followedArtists";
 import { useTrackLyrics } from "../hooks/useTrackLyrics";
 import {
+  setLyricsOffsetExact,
   useLyricsOffset,
 } from "../settings/lyricsOffset";
 
@@ -69,65 +58,15 @@ function queueSliceEqual(
 export function NowPlayingFullscreenView({ onClose }: NowPlayingFullscreenViewProps) {
   const track = usePlayerSelector((player) => player.currentTrack);
   const isPlaying = usePlayerSelector((player) => player.status === "playing");
+  const reduceMotion = useReduceMotion();
   const navigateArtist = useArtistNavigation();
 
   const { queue, queueIndex } = usePlayerSessionSelector(selectQueueSlice, queueSliceEqual);
   const nextTrack: Track | undefined =
     queueIndex >= 0 && queueIndex + 1 < queue.length ? queue[queueIndex + 1] : undefined;
 
-  const uiState = usePlayerUIState();
-  const [mediaMode, setMediaMode] = useState<"song" | "video">(
-    () => uiState.initialMediaMode || (track?.isVideo ? "video" : "song"),
-  );
-  const [videoCounterpart, setVideoCounterpart] = useState<Track | null>(null);
-  const [songCounterpart, setSongCounterpart] = useState<Track | null>(null);
-
-  useEffect(() => {
-    if (uiState.initialMediaMode) {
-      setMediaMode(uiState.initialMediaMode);
-      if (uiState.initialMediaMode === "video") {
-        playerController.silenceAudioEngine();
-      }
-      playerUIStore.clearInitialMediaMode();
-    }
-  }, [uiState.initialMediaMode]);
-
-  const isPodcast = useMemo(() => {
-    if (!track) return false;
-    const lower = `${track.title} ${track.artist || ""}`.toLowerCase();
-    return lower.includes("podcast") || lower.includes("episode") || lower.includes("show");
-  }, [track]);
-
-  const activeVideoId = useMemo(() => {
-    if (!track) return "";
-    if (track.isVideo) return track.id;
-    if (videoCounterpart?.id) return videoCounterpart.id;
-    return track.id;
-  }, [track, videoCounterpart]);
-
-  useEffect(() => {
-    if (!track) return;
-    setVideoCounterpart(null);
-    setSongCounterpart(null);
-    if (!playerUIStore.getState().initialMediaMode) {
-      setMediaMode(track.isVideo ? "video" : "song");
-    }
-    let active = true;
-    if (track.isVideo) {
-      void getMediaCounterpart(track, "song").then((res) => {
-        if (active && res) setSongCounterpart(res);
-      });
-    } else {
-      void getMediaCounterpart(track, "video").then((res) => {
-        if (active && res) setVideoCounterpart(res);
-      });
-    }
-    return () => {
-      active = false;
-    };
-  }, [track?.id]);
-
   const [isIdle, setIsIdle] = useState(false);
+  const [isQueueSidebarOpen, setIsQueueSidebarOpen] = useState(false);
   const idleTimerRef = useRef<number | null>(null);
 
   // Scroll container and details visibility
@@ -150,25 +89,6 @@ export function NowPlayingFullscreenView({ onClose }: NowPlayingFullscreenViewPr
     setIsDetailsInView(scrollTop > threshold);
   };
 
-  const handleSwitchMediaMode = useCallback(async (mode: "song" | "video") => {
-    if (!track || mode === mediaMode) return;
-    if (mode === "video") {
-      playerController.silenceAudioEngine();
-      setMediaMode("video");
-    } else {
-      setMediaMode("song");
-      const videoTime = playerController.getCurrentTime();
-      if (track.isVideo && songCounterpart) {
-        void playerController.playTrackById(songCounterpart.id, [songCounterpart], true);
-      } else if (isPlaying) {
-        void playerController.play();
-      }
-      if (videoTime > 0) {
-        void playerController.seekTo(videoTime);
-      }
-    }
-  }, [track, mediaMode, songCounterpart, isPlaying]);
-
   // Artist Overview for "About the artist"
   const libraryState = useLibraryState();
   const [isCreditsModalOpen, setIsCreditsModalOpen] = useState(false);
@@ -177,90 +97,33 @@ export function NowPlayingFullscreenView({ onClose }: NowPlayingFullscreenViewPr
   const [isFollowingArtist, setIsFollowingArtist] = useState(false);
 
   // Lyrics (shared per-track fetch: same data as the side card, keyed by track id)
-  const { status: lyricsStatus, lyrics, reload: reloadLyrics } = useTrackLyrics(track ?? null);
-  const [activeLyricIndex, setActiveLyricIndex] = useState(-1);
-  const [isLyricsSyncLocked, setIsLyricsSyncLocked] = useState(true);
-  const isLyricsSyncLockedRef = useRef(isLyricsSyncLocked);
-  isLyricsSyncLockedRef.current = isLyricsSyncLocked;
-
-  const lyricsScrollerRef = useRef<HTMLDivElement>(null);
-  const lyricsLineRefs = useRef<Array<HTMLElement | null>>([]);
-  const containerRef = useRef<HTMLDivElement>(null);
-
-  const lyricsOffset = useLyricsOffset(track?.id);
-  const lyricsOffsetRef = useRef(lyricsOffset);
-  lyricsOffsetRef.current = lyricsOffset;
-
-  const lyricsRef = useRef(lyrics);
-  lyricsRef.current = lyrics;
-
-  const trackDurationRef = useRef(track?.durationSec);
-  trackDurationRef.current = track?.durationSec;
-
-  const isDetailsInViewRef = useRef(isDetailsInView);
-  isDetailsInViewRef.current = isDetailsInView;
-
-  const scrollAnimRef = useRef<number | null>(null);
-
-  const smoothScrollToTarget = useCallback((targetTop: number, durationMs = 650) => {
-    const container = lyricsScrollerRef.current;
-    if (!container) return;
-
-    if (scrollAnimRef.current !== null) {
-      cancelAnimationFrame(scrollAnimRef.current);
-      scrollAnimRef.current = null;
-    }
-
-    const startTop = container.scrollTop;
-    const distance = targetTop - startTop;
-    if (Math.abs(distance) < 2) return;
-
-    const startTime = performance.now();
-    const easeOutQuartic = (t: number) => 1 - Math.pow(1 - t, 4);
-
-    const step = (now: number) => {
-      const elapsed = now - startTime;
-      const progress = Math.min(1, elapsed / durationMs);
-      const eased = easeOutQuartic(progress);
-
-      container.scrollTop = startTop + distance * eased;
-
-      if (progress < 1) {
-        scrollAnimRef.current = requestAnimationFrame(step);
-      } else {
-        scrollAnimRef.current = null;
-      }
-    };
-
-    scrollAnimRef.current = requestAnimationFrame(step);
-  }, []);
-
-  const handleLyricsWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    if (scrollAnimRef.current !== null) {
-      cancelAnimationFrame(scrollAnimRef.current);
-      scrollAnimRef.current = null;
-    }
-    setIsLyricsSyncLocked(false);
-    isLyricsSyncLockedRef.current = false;
-    const el = lyricsScrollerRef.current;
-    if (!el || !scrollContainerRef.current) return;
-
-    if (e.deltaY > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight - 15) {
-      scrollContainerRef.current.scrollBy({ top: e.deltaY, behavior: "auto" });
-    }
-  };
-
+  const { status: lyricsStatus, lyrics: rawLyrics, reload: reloadLyrics } = useTrackLyrics(track ?? null);
+  const [selectedAlternative, setSelectedAlternative] = useState<LyricsAlternative | null>(null);
   useEffect(() => {
-    setIsLyricsSyncLocked(true);
-    isLyricsSyncLockedRef.current = true;
-    setActiveLyricIndex(-1);
-    prevActiveIndexRef.current = -1;
-    lyricsLineRefs.current = [];
-    if (scrollAnimRef.current !== null) {
-      cancelAnimationFrame(scrollAnimRef.current);
-      scrollAnimRef.current = null;
-    }
-  }, [track?.id]);
+    setSelectedAlternative(null);
+  }, [track?.id, rawLyrics]);
+
+  const lyrics: Lyrics | null = useMemo(() => {
+    if (!rawLyrics) return null;
+    if (!selectedAlternative) return rawLyrics;
+    return {
+      ...rawLyrics,
+      sourceId: selectedAlternative.sourceId,
+      sourceLabel: selectedAlternative.sourceLabel,
+      lines: selectedAlternative.lines,
+      timing: selectedAlternative.timing,
+      isWordSynced: selectedAlternative.isWordSynced,
+      autoIntroOffsetSec: selectedAlternative.autoIntroOffsetSec,
+    };
+  }, [rawLyrics, selectedAlternative]);
+
+  const centerAlignments = useMemo(
+    () => (lyrics?.lines ?? []).map(() => "center" as const),
+    [lyrics?.lines],
+  );
+
+  const containerRef = useRef<HTMLDivElement>(null);
+  const lyricsOffset = useLyricsOffset(track?.id);
 
 
 
@@ -272,7 +135,7 @@ export function NowPlayingFullscreenView({ onClose }: NowPlayingFullscreenViewPr
     }
     idleTimerRef.current = window.setTimeout(() => {
       setIsIdle(true);
-    }, 2800);
+    }, 5000);
   }, []);
 
   const handlePointerEnter = useCallback(() => {
@@ -309,9 +172,6 @@ export function NowPlayingFullscreenView({ onClose }: NowPlayingFullscreenViewPr
     };
   }, [resetIdleTimer]);
 
-  const pendingSeekRef = useRef<{ target: number; at: number; index?: number } | null>(null);
-  const prevActiveIndexRef = useRef(-1);
-
   const [spotifyCover, setSpotifyCover] = useState<string | null>(null);
 
   useEffect(() => {
@@ -329,106 +189,6 @@ export function NowPlayingFullscreenView({ onClose }: NowPlayingFullscreenViewPr
   }, [track?.id, track?.title, track?.artist, track?.album]);
 
   const effectiveArtworkUrl = spotifyCover ?? track?.artworkUrl;
-
-  // Sync playback time & karaoke lyrics sweep with smooth 60/120/144fps rAF loop
-  const isVideoMode = mediaMode === "video";
-  useEffect(() => {
-    if (isVideoMode) return;
-
-    const sample = () => {
-      const rawEngineTime = playerController.getCurrentTime();
-      const pending = pendingSeekRef.current;
-      let engineTime = rawEngineTime;
-      if (pending) {
-        if (performance.now() - pending.at < 1200 && Math.abs(rawEngineTime - pending.target) > 0.4) {
-          engineTime = pending.target;
-        } else {
-          pendingSeekRef.current = null;
-        }
-      }
-
-      const currentLyrics = lyricsRef.current;
-      if (!currentLyrics || !isSyncedLyrics(currentLyrics)) {
-        return;
-      }
-
-      const autoIntro = currentLyrics.autoIntroOffsetSec ?? 0;
-      const effectiveIntro = uiState.lyricsMediaMode === "video" ? 0 : autoIntro;
-      const effectiveTime = engineTime + effectiveIntro + lyricsOffsetRef.current;
-      const lines = currentLyrics.lines;
-      const calculatedNext = findActiveLineIndex(lines, effectiveTime, 0.25);
-      const next = (pending?.index !== undefined && performance.now() - pending.at < 800)
-        ? pending.index
-        : calculatedNext;
-
-      if (next !== prevActiveIndexRef.current) {
-        prevActiveIndexRef.current = next;
-        setActiveLyricIndex(next);
-
-        // Keep past lines at 100% and future lines at 0%
-        const lineCount = lines.length;
-        for (let i = 0; i < lineCount; i++) {
-          const el = lyricsLineRefs.current[i];
-          if (!el) continue;
-          if (i < next) {
-            setLineSweepState(el, "sung");
-          } else if (i > next) {
-            setLineSweepState(el, "unsung");
-          } else {
-            setLineSweepState(el, "unsung");
-          }
-        }
-
-        if (isLyricsSyncLockedRef.current && !isDetailsInViewRef.current) {
-          if (next >= 0) {
-            const container = lyricsScrollerRef.current;
-            const lineEl = lyricsLineRefs.current[next];
-            if (container && lineEl) {
-              const targetTop = Math.max(
-                0,
-                lineEl.offsetTop - container.clientHeight * 0.40,
-              );
-              smoothScrollToTarget(targetTop);
-            }
-          } else {
-            smoothScrollToTarget(0);
-          }
-        }
-      }
-
-      if (next >= 0 && lyricsLineRefs.current[next]) {
-        const rawProgress = getLineProgress(lines, next, effectiveTime, trackDurationRef.current, true);
-        const multiplier = getDynamicVocalMultiplier(
-          lines[next],
-          lines[next + 1],
-          trackDurationRef.current,
-        );
-        const vocalProgress = Math.min(1, rawProgress * multiplier);
-        updateLineWordsSweep(lyricsLineRefs.current[next]!, vocalProgress);
-      }
-    };
-
-    sample();
-
-    if (!isPlaying) {
-      const interval = window.setInterval(sample, 200);
-      return () => window.clearInterval(interval);
-    }
-
-    let animFrame = 0;
-    const tick = () => {
-      sample();
-      animFrame = requestAnimationFrame(tick);
-    };
-    animFrame = requestAnimationFrame(tick);
-    return () => {
-      cancelAnimationFrame(animFrame);
-      if (scrollAnimRef.current !== null) {
-        cancelAnimationFrame(scrollAnimRef.current);
-        scrollAnimRef.current = null;
-      }
-    };
-  }, [isVideoMode, isPlaying, smoothScrollToTarget]);
 
   // Fetch Artist Overview
   useEffect(() => {
@@ -503,23 +263,6 @@ export function NowPlayingFullscreenView({ onClose }: NowPlayingFullscreenViewPr
     }
   };
 
-  const handleResyncLyrics = () => {
-    setIsLyricsSyncLocked(true);
-    isLyricsSyncLockedRef.current = true;
-    if (activeLyricIndex >= 0 && lyricsScrollerRef.current) {
-      prevActiveIndexRef.current = activeLyricIndex;
-      const container = lyricsScrollerRef.current;
-      const lineEl = lyricsLineRefs.current[activeLyricIndex];
-      if (lineEl) {
-        const targetTop = Math.max(
-          0,
-          lineEl.offsetTop - container.clientHeight * 0.40,
-        );
-        smoothScrollToTarget(targetTop);
-      }
-    }
-  };
-
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -533,8 +276,11 @@ export function NowPlayingFullscreenView({ onClose }: NowPlayingFullscreenViewPr
   }, [onClose]);
 
   return createPortal(
-    <div
+    <motion.div
       ref={containerRef}
+      initial={reduceMotion ? false : { opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.16, ease: "easeOut" }}
       onPointerEnter={handlePointerEnter}
       onPointerLeave={handlePointerLeave}
       onPointerMove={resetIdleTimer}
@@ -569,157 +315,100 @@ export function NowPlayingFullscreenView({ onClose }: NowPlayingFullscreenViewPr
         <span>{isDetailsInView ? "← Back to Player" : "Back"}</span>
       </button>
 
-      {/* Media Switcher: Song / Video */}
-      <div className="flex items-center rounded-full bg-black/60 backdrop-blur-md p-1 border border-white/15 text-xs font-semibold text-white/80 shadow-lg">
+      {/* Right Action: Liner 1:1 Lyrics Toolbar + Queue Toggle */}
+      <div className="flex items-center justify-end gap-2 min-w-[100px]">
+        {track && (
+          <LyricsToolbar
+            track={track}
+            lyrics={lyrics}
+            hasLyrics={Boolean(lyrics?.lines?.length)}
+            isSynced={isSyncedLyrics(lyrics)}
+            offsetSec={lyricsOffset}
+            onSetOffsetSec={(nextSec) => setLyricsOffsetExact(track.id, nextSec)}
+            onSelectProvider={(alt) => setSelectedAlternative(alt)}
+            onRefreshLyrics={() => reloadLyrics()}
+          />
+        )}
         <button
           type="button"
-          onClick={() => void handleSwitchMediaMode("song")}
+          onClick={() => setIsQueueSidebarOpen((open) => !open)}
+          aria-label={isQueueSidebarOpen ? "Close queue" : "Open queue"}
+          title={isQueueSidebarOpen ? "Close queue" : "Queue"}
           className={cn(
-            "flex items-center gap-1.5 rounded-full px-4 py-1.5 transition-all cursor-pointer",
-            mediaMode === "song"
-              ? "bg-white/25 text-white shadow-sm font-bold border border-white/20"
-              : "hover:text-white",
+            "flex items-center justify-center size-9 rounded-full border transition-all cursor-pointer",
+            isQueueSidebarOpen
+              ? "bg-white/20 border-primary/50 text-primary"
+              : "bg-white/10 hover:bg-white/20 border-white/15 text-white/85 hover:text-white",
           )}
         >
-          <span>{isPodcast ? "Audio" : "Song"}</span>
+          <NowPlayingViewIcon size={17} />
         </button>
-        <button
-          type="button"
-          onClick={() => void handleSwitchMediaMode("video")}
-          className={cn(
-            "flex items-center gap-1.5 rounded-full px-4 py-1.5 transition-all cursor-pointer",
-            mediaMode === "video"
-              ? "bg-white/25 text-white shadow-sm font-bold border border-white/20"
-              : "hover:text-white",
-          )}
-        >
-          <span>Video</span>
-        </button>
-      </div>
-
-      {/* Right Action: Balance spacer matching Left Back button width to keep Media Switcher centered */}
-      <div className="flex items-center justify-end min-w-[100px]">
-        <div className="w-8" />
       </div>
     </header>
 
+    {/* Body + Queue-Only Fullscreen Right Sidebar */}
+    <div className="relative flex flex-1 min-h-0 w-full overflow-hidden">
     {/* Main Scrollable Area containing Hero Screen and Details Section */}
     <div
       ref={scrollContainerRef}
       onScroll={handleScroll}
       className="relative flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden scroll-smooth [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.2)_transparent] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-white/20 hover:[&::-webkit-scrollbar-thumb]:bg-white/40 [&::-webkit-scrollbar-track]:bg-transparent"
     >
-      {mediaMode === "video" ? (
-        <div className="relative min-h-full w-full flex flex-col justify-start items-center p-4 sm:p-8 pt-4 pb-16 max-w-6xl mx-auto">
-          {track && (
-            <VideoPlayerView
-              videoId={activeVideoId}
-              track={track}
-              initialTime={playerController.getCurrentTime()}
-              initialPlaying={isPlaying}
-            />
-          )}
-        </div>
-      ) : (
-        <>
           {/* Screen 1: Synced Lyrics */}
           <div className="relative min-h-[calc(100vh-180px)] w-full flex flex-col justify-center items-center p-6 sm:p-10 pt-6 pb-12">
             <main className="relative my-auto flex-1 flex items-center justify-center py-4 w-full">
               <div className="relative w-full max-w-3xl h-[66vh] flex items-center justify-center px-4">
-                <div
-                  className="relative h-full w-full overflow-y-auto px-6 text-center [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [mask-image:linear-gradient(to_bottom,transparent_0%,black_10%,black_90%,transparent_100%)] [-webkit-mask-image:linear-gradient(to_bottom,transparent_0%,black_10%,black_90%,transparent_100%)]"
-                  ref={lyricsScrollerRef}
-                  onWheel={handleLyricsWheel}
-                >
-                  {lyricsStatus === "loading" || lyricsStatus === "idle" ? (
-                    <div className="flex h-full items-center justify-center text-white/50 text-base">
-                      Loading lyrics...
-                    </div>
-                  ) : lyricsStatus === "error" ? (
-                    <div className="flex flex-col items-center justify-center h-full gap-3 text-white/50 text-base">
-                      <span>Couldn&apos;t load lyrics.</span>
-                      <button
-                        type="button"
-                        onClick={() => reloadLyrics()}
-                        className="rounded-full bg-white/10 px-4 py-1.5 text-xs font-semibold text-white/80 hover:bg-white/20 hover:text-white transition-colors cursor-pointer"
-                      >
-                        Retry
-                      </button>
-                    </div>
-                  ) : !lyrics?.lines?.length ? (
-                    <div className="flex flex-col items-center justify-center h-full gap-3 text-white/50 text-base">
-                      <span>No lyrics available for this track.</span>
-                      <button
-                        type="button"
-                        onClick={scrollToDetails}
-                        className="rounded-full bg-white/10 px-4 py-1.5 text-xs font-semibold text-white/80 hover:bg-white/20 hover:text-white transition-colors cursor-pointer"
-                      >
-                        View track details & credits ↓
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="flex flex-col gap-7 py-36">
-                      {isSyncedLyrics(lyrics) && activeLyricIndex < 0 && (
-                        <div className="flex items-center justify-center gap-2.5 py-4 mb-2">
-                          {[0, 1, 2].map((dot) => (
-                            <span
-                              key={dot}
-                              className="size-3 rounded-full bg-white/70 animate-pulse"
-                              style={{ animationDelay: `${dot * 250}ms` }}
-                            />
-                          ))}
-                        </div>
-                      )}
-                      {lyrics.lines.map((line, idx) => (
-                        <LyricLineView
-                          key={`${idx}:${line.text}`}
-                          index={idx}
-                          text={line.text}
-                          isActive={idx === activeLyricIndex}
-                          size="song"
-                          forceAdlibLine={isAdlibLine(line.text)}
-                          emptyStyle="note"
-                          onSeek={(i) => {
-                            const start = lyrics.lines[i]?.startTimeSec;
-                            if (start !== undefined) {
-                              const autoIntro = lyrics.autoIntroOffsetSec ?? 0;
-                              const effectiveIntro = uiState.lyricsMediaMode === "video" ? 0 : autoIntro;
-                              const targetSeek = Math.max(0, start - effectiveIntro - lyricsOffsetRef.current);
-                              pendingSeekRef.current = { target: targetSeek, at: performance.now(), index: i };
-                              setActiveLyricIndex(i);
-                              prevActiveIndexRef.current = i;
-                              setIsLyricsSyncLocked(true);
-                              isLyricsSyncLockedRef.current = true;
-
-                              // Instantly update past and future sweep properties
-                              for (let j = 0; j < lyrics.lines.length; j++) {
-                                const el = lyricsLineRefs.current[j];
-                                if (!el) continue;
-                                if (j < i) setLineSweepState(el, "sung");
-                                else if (j > i) setLineSweepState(el, "unsung");
-                                else setLineSweepState(el, "unsung");
-                              }
-
-                              const container = lyricsScrollerRef.current;
-                              const lineEl = lyricsLineRefs.current[i];
-                              if (container && lineEl) {
-                                const targetTop = Math.max(
-                                  0,
-                                  lineEl.offsetTop - container.clientHeight * 0.40,
-                                );
-                                smoothScrollToTarget(targetTop);
-                              }
-                              void playerController.seekTo(targetSeek);
-                            }
-                          }}
-                          register={(i, el) => {
-                            lyricsLineRefs.current[i] = el;
-                          }}
-                        />
-                      ))}
-                    </div>
-                  )}
-                </div>
+                {lyricsStatus === "loading" || lyricsStatus === "idle" ? (
+                  <div className="flex h-full items-center justify-center text-white/50 text-base">
+                    Loading lyrics...
+                  </div>
+                ) : lyricsStatus === "error" ? (
+                  <div className="flex flex-col items-center justify-center h-full gap-3 text-white/50 text-base">
+                    <span>Couldn&apos;t load lyrics.</span>
+                    <button
+                      type="button"
+                      onClick={() => reloadLyrics()}
+                      className="rounded-full bg-white/10 px-4 py-1.5 text-xs font-semibold text-white/80 hover:bg-white/20 hover:text-white transition-colors cursor-pointer"
+                    >
+                      Retry
+                    </button>
+                  </div>
+                ) : !lyrics?.lines?.length ? (
+                  <div className="flex flex-col items-center justify-center h-full gap-3 text-white/50 text-base">
+                    <span>No lyrics found</span>
+                    <button
+                      type="button"
+                      onClick={scrollToDetails}
+                      className="rounded-full bg-white/10 px-4 py-1.5 text-xs font-semibold text-white/80 hover:bg-white/20 hover:text-white transition-colors cursor-pointer"
+                    >
+                      View track details &amp; credits ↓
+                    </button>
+                  </div>
+                ) : (
+                  <LinerLyricsCanvas
+                    lyrics={lyrics}
+                    isPlaying={isPlaying}
+                    getPlaybackTimeSec={() => playerController.getCurrentTime()}
+                    effectiveIntroOffsetSec={lyrics.autoIntroOffsetSec ?? 0}
+                    offsetSec={lyricsOffset}
+                    duetAlignments={centerAlignments}
+                    reduceMotion={reduceMotion}
+                    onSeekLine={(idx) => {
+                      const start = lyrics.lines[idx]?.startTimeSec;
+                      if (start !== undefined) {
+                        const autoIntro = lyrics.autoIntroOffsetSec ?? 0;
+                        const targetSeek = Math.max(0, start - autoIntro - lyricsOffset);
+                        void playerController.seekTo(targetSeek);
+                      }
+                    }}
+                    onSyncLine={(idx) => {
+                      const start = lyrics.lines[idx]?.startTimeSec;
+                      if (start !== undefined && track?.id) {
+                        setLyricsOffsetExact(track.id, start - playerController.getCurrentTime());
+                      }
+                    }}
+                  />
+                )}
               </div>
             </main>
 
@@ -732,23 +421,10 @@ export function NowPlayingFullscreenView({ onClose }: NowPlayingFullscreenViewPr
                 isIdle || isDetailsInView ? "opacity-0 pointer-events-none translate-y-2" : "opacity-100 translate-y-0",
               )}
             >
-              <span>Scroll for details & credits</span>
+              <span>Scroll for details &amp; credits</span>
               <span>↓</span>
             </button>
           </div>
-
-          {/* Floating Re-sync Lyrics Button */}
-          {!isLyricsSyncLocked && !isDetailsInView && lyrics && isSyncedLyrics(lyrics) && (
-            <button
-              type="button"
-              onClick={handleResyncLyrics}
-              className="sticky bottom-6 mr-8 self-end z-20 flex items-center gap-2 rounded-full bg-white/95 px-4 py-2 text-xs font-bold text-black shadow-2xl backdrop-blur-md transition-all hover:scale-105 hover:bg-white active:scale-95 cursor-pointer select-none"
-              aria-label="Re-sync lyrics"
-            >
-              <RefreshIcon size={14} className="text-black shrink-0" />
-              <span>Sync lyrics</span>
-            </button>
-          )}
 
           {/* Details Section: Visible by scrolling down in all modes */}
         <section
@@ -808,8 +484,8 @@ export function NowPlayingFullscreenView({ onClose }: NowPlayingFullscreenViewPr
 
                 {/* Top-Right Spotify World Rank Badge */}
                 {artistOverview?.worldRank ? (
-                  <div className="absolute top-5 right-5 z-10 flex size-16 shrink-0 flex-col items-center justify-center rounded-full bg-[#0D72EC] text-white shadow-xl shadow-[#0D72EC]/40 select-none">
-                    <span className="text-xl font-black tracking-tight leading-none">
+                  <div className="absolute top-5 right-5 z-10 flex size-16 shrink-0 flex-col items-center justify-center rounded-full bg-[#0D72EC] text-white select-none">
+                    <span className="text-xl font-bold tracking-tight leading-none">
                       #{artistOverview.worldRank}
                     </span>
                     <span className="text-[10px] font-bold tracking-tight text-white/95 leading-tight mt-0.5">
@@ -820,7 +496,7 @@ export function NowPlayingFullscreenView({ onClose }: NowPlayingFullscreenViewPr
 
                 <div className="absolute bottom-0 left-0 right-0 p-6 flex flex-col gap-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-2xl sm:text-3xl font-black text-white tracking-tight">
+                    <span className="text-2xl sm:text-3xl font-bold text-white tracking-tight">
                       {track?.artist}
                     </span>
                     <button
@@ -951,10 +627,7 @@ export function NowPlayingFullscreenView({ onClose }: NowPlayingFullscreenViewPr
                   <h3 className="text-lg font-bold text-white tracking-tight">Next in queue</h3>
                   <button
                     type="button"
-                    onClick={() => {
-                      playerUIStore.setQueueOpen(true);
-                      onClose();
-                    }}
+                    onClick={() => setIsQueueSidebarOpen(true)}
                     className="text-xs font-semibold text-white/70 hover:text-white transition-colors cursor-pointer"
                   >
                     Open queue
@@ -966,7 +639,7 @@ export function NowPlayingFullscreenView({ onClose }: NowPlayingFullscreenViewPr
                     onClick={() => void playerController.skipToNext()}
                     className="group relative flex items-center gap-4 rounded-2xl bg-white/5 border border-white/10 p-4 transition-all duration-200 hover:bg-white/10 hover:border-white/20 cursor-pointer shadow-lg"
                   >
-                    <div className="relative size-16 shrink-0 rounded-xl overflow-hidden shadow-md ring-1 ring-white/10">
+                    <div className="relative size-16 shrink-0 rounded-xl overflow-hidden shadow-md">
                       <TrackArtwork
                         artworkUrl={nextTrack.artworkUrl}
                         size={64}
@@ -1001,9 +674,14 @@ export function NowPlayingFullscreenView({ onClose }: NowPlayingFullscreenViewPr
             </div>
           </div>
         </section>
-          </>
-        )}
       </div>
+
+      {isQueueSidebarOpen && (
+        <div className="h-full w-[340px] max-w-[90vw] shrink-0 border-l border-white/10 bg-black/75 backdrop-blur-2xl">
+          <QueuePanel queueOnly onClose={() => setIsQueueSidebarOpen(false)} />
+        </div>
+      )}
+    </div>
 
       {track && (
         <SpotifyCreditsModal
@@ -1014,7 +692,7 @@ export function NowPlayingFullscreenView({ onClose }: NowPlayingFullscreenViewPr
           onToggleFollowArtist={toggleFollowingArtist}
         />
       )}
-    </div>,
+    </motion.div>,
     document.body,
   );
 }

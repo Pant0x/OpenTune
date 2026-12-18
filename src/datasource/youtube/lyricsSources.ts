@@ -114,6 +114,12 @@ export function pickBestLyrics<T extends { source: LyricsSource; lyrics: Lyrics 
         return rightSynced - leftSynced;
       }
 
+      const leftWordSynced = left.lyrics?.isWordSynced ? 1 : 0;
+      const rightWordSynced = right.lyrics?.isWordSynced ? 1 : 0;
+      if (leftWordSynced !== rightWordSynced) {
+        return rightWordSynced - leftWordSynced;
+      }
+
       return rankOfSource(left.source.id, preferredId) - rankOfSource(right.source.id, preferredId);
     })
     .find((candidate) => (candidate.lyrics?.lines.length ?? 0) > 0);

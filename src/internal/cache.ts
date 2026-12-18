@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { clearArtworkCache } from "./artworkCache";
 import { logInternalWarn } from "./logging";
 
-export const DEFAULT_CACHE_SIZE_GB = 4;
+export const DEFAULT_CACHE_SIZE_GB = 64;
 
 export interface CacheStats {
   maxBytes: number;

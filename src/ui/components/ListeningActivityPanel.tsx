@@ -1,13 +1,14 @@
 import { useState } from "react";
 import { cn } from "@/lib/utils";
 import { CloseIcon, SettingsIcon, UserPlusIcon, PlayIcon, TrashIcon } from "@/ui/icons";
-import { useFriendsActivity } from "../../lib/friendsListeningService";
+import { useFriendsActivity, type FriendActivity } from "../../lib/friendsListeningService";
 import { Tooltip } from "@/components/motion/tooltip";
 import type { Track } from "../../datasource/types";
 
 interface ListeningActivityPanelProps {
   onClose: () => void;
   onOpenSettings?: () => void;
+  onOpenFriendProfile?: (friend: FriendActivity) => void;
   onPlayTrack?: (track: Partial<Track>) => void;
 }
 
@@ -36,6 +37,7 @@ function EqualizerWave() {
 export function ListeningActivityPanel({
   onClose,
   onOpenSettings,
+  onOpenFriendProfile,
   onPlayTrack,
 }: ListeningActivityPanelProps) {
   const { settings, friends, setSettings, addFriend, removeFriend } = useFriendsActivity();
@@ -198,7 +200,10 @@ export function ListeningActivityPanel({
                 {/* Friend Information */}
                 <div className="flex min-w-0 flex-1 flex-col">
                   <div className="flex items-center justify-between gap-1">
-                    <span className="truncate text-xs font-semibold text-foreground group-hover:underline cursor-pointer">
+                    <span
+                      onClick={() => onOpenFriendProfile?.(friend)}
+                      className="truncate text-xs font-semibold text-foreground group-hover:underline cursor-pointer"
+                    >
                       {friend.username}
                     </span>
                     <span className="shrink-0 text-[11px] text-muted-foreground font-mono">

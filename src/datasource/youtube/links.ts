@@ -99,6 +99,168 @@ export function isVideoId(value: string | null | undefined): value is string {
  * Used to decide between "open this link" and "search for this text", so it errs toward false:
  * a query that merely mentions youtube should still be searched.
  */
+export const OPENTUNE_WEB_ORIGIN = "https://music.youtube.com";
+
+export interface OpenTuneProfileLink {
+  id?: string;
+  handle: string;
+  username?: string;
+  discordHandle?: string;
+  avatarUrl?: string;
+}
+
+export function buildOpenTuneTrackWebUrl(videoId: string, startSec?: number): string {
+  const base = `${OPENTUNE_WEB_ORIGIN}/watch?v=${encodeURIComponent(videoId)}`;
+  if (startSec && startSec > 0) {
+    return `${base}&t=${Math.floor(startSec)}`;
+  }
+  return base;
+}
+
+export function buildOpenTuneTrackDeepLink(videoId: string, startSec?: number): string {
+  const base = `opentune://watch?v=${encodeURIComponent(videoId)}`;
+  if (startSec && startSec > 0) {
+    return `${base}&t=${Math.floor(startSec)}`;
+  }
+  return base;
+}
+
+export function buildOpenTuneProfileLink(profile: OpenTuneProfileLink): string {
+  const params = new URLSearchParams();
+  const cleanHandle = profile.handle.replace(/^@+/, "").trim().toLowerCase();
+  if (cleanHandle) params.set("handle", cleanHandle);
+  if (profile.username?.trim()) params.set("name", profile.username.trim());
+  if (profile.id?.trim()) params.set("id", profile.id.trim());
+  if (profile.discordHandle?.trim()) {
+    params.set("discord", profile.discordHandle.replace(/^@+/, "").replace(/#0+$/g, "").trim());
+  }
+  if (profile.avatarUrl && /^https?:\/\//i.test(profile.avatarUrl) && profile.avatarUrl.length < 300) {
+    params.set("avatar", profile.avatarUrl);
+  }
+  return `opentune://profile?${params.toString()}`;
+}
+
+export function parseOpenTuneProfileLink(input: string): OpenTuneProfileLink | null {
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+
+  if (/^@[a-z0-9_.-]{2,32}$/i.test(trimmed)) {
+    const clean = trimmed.slice(1).toLowerCase();
+    return { handle: clean, username: clean };
+  }
+
+  if (!/^opentune:\/\//i.test(trimmed)) return null;
+  try {
+    const url = new URL(trimmed.replace(/^opentune:\/\//i, "https://opentune.local/"));
+    const hostAndPath = `${url.hostname}${url.pathname}`.replace(/\/+$/, "").toLowerCase();
+    if (!hostAndPath.endsWith("/profile") && url.hostname.toLowerCase() !== "profile") {
+      return null;
+    }
+    const handle = (url.searchParams.get("handle") || url.searchParams.get("u") || "")
+      .replace(/^@+/, "")
+      .trim()
+      .toLowerCase();
+    const username = (url.searchParams.get("name") || "").trim();
+    if (!handle && !username) return null;
+    return {
+      handle: handle || username.toLowerCase().replace(/[^a-z0-9_.-]/g, "") || "user",
+      username: username || handle,
+      id: url.searchParams.get("id") || undefined,
+      discordHandle: url.searchParams.get("discord") || undefined,
+      avatarUrl: url.searchParams.get("avatar") || undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function buildOpenTuneAlbumWebUrl(albumId: string): string {
+  return `${OPENTUNE_WEB_ORIGIN}/browse/${encodeURIComponent(albumId)}`;
+}
+
+export function buildOpenTuneArtistWebUrl(artistId: string): string {
+  return `${OPENTUNE_WEB_ORIGIN}/channel/${encodeURIComponent(artistId)}`;
+}
+
+export function buildOpenTunePlaylistWebUrl(playlistId: string): string {
+  const clean = playlistId.replace(/^VL/, "");
+  return `${OPENTUNE_WEB_ORIGIN}/playlist?list=${encodeURIComponent(clean)}`;
+}
+
+export function looksLikeOpenTuneLink(input: string): boolean {
+  const trimmed = input.trim();
+  if (!trimmed || /\s/.test(trimmed)) return false;
+  return (
+    /^opentune:\/\//i.test(trimmed) ||
+    /^@[a-z0-9_.-]{2,32}$/i.test(trimmed) ||
+    /(^|\/\/)github\.com\/Pant0x\/OpenTune\b/i.test(trimmed)
+  );
+}
+
+export function parseOpenTuneLink(input: string): ResolvedLink | null {
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+
+  let url: URL | null = null;
+  try {
+    if (/^opentune:\/\//i.test(trimmed)) {
+      url = new URL(trimmed.replace(/^opentune:\/\//i, "https://opentune.local/"));
+    } else {
+      url = toUrl(trimmed);
+      if (!url) return null;
+      const host = url.hostname.toLowerCase();
+      const isMusicYt = host === "music.youtube.com";
+      const isRepo = host === "github.com" && url.pathname.toLowerCase().startsWith("/pant0x/opentune");
+      if (!isMusicYt && !isRepo) {
+        return null;
+      }
+    }
+  } catch {
+    return null;
+  }
+
+  if (!url) return null;
+  const path = url.pathname.replace(/\/+$/, "");
+  const v = url.searchParams.get("v") || url.searchParams.get("id");
+  const album = url.searchParams.get("album");
+  const artist = url.searchParams.get("artist");
+  const list = url.searchParams.get("list") || url.searchParams.get("yt");
+
+  if (
+    (path === "/watch" ||
+      path === "/track" ||
+      path === "" ||
+      path === "/" ||
+      path.toLowerCase() === "/pant0x/opentune") &&
+    v &&
+    isVideoId(v)
+  ) {
+    return { kind: "track", id: v };
+  }
+  if (path.startsWith("/browse/")) {
+    const browseId = decodeURIComponent(path.slice("/browse/".length));
+    if (browseId.startsWith("MPRE")) return { kind: "album", id: browseId };
+    if (browseId.startsWith("UC")) return { kind: "artist", id: browseId };
+    if (browseId.startsWith("VL")) return playlistOrAlbum(browseId.slice(2));
+    if (browseId) return { kind: "album", id: browseId };
+  }
+  if (path.startsWith("/channel/")) {
+    const channelId = decodeURIComponent(path.slice("/channel/".length));
+    if (channelId) return { kind: "artist", id: channelId };
+  }
+  if (album) return { kind: "album", id: album };
+  if (path === "/album" && url.searchParams.get("id")) {
+    return { kind: "album", id: url.searchParams.get("id")! };
+  }
+  if (artist) return { kind: "artist", id: artist };
+  if (path === "/artist" && url.searchParams.get("id")) {
+    return { kind: "artist", id: url.searchParams.get("id")! };
+  }
+  if (list) return playlistOrAlbum(list);
+
+  return null;
+}
+
 export function looksLikeYouTubeLink(input: string): boolean {
   const trimmed = input.trim();
   if (/\s/.test(trimmed)) return false;

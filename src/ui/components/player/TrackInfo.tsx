@@ -1,19 +1,23 @@
 import { useLayoutEffect, useRef, useState, useEffect } from "react";
+import { motion } from "motion/react";
 import { SpinnerSteps } from "@/components/motion/loader";
 import { Marquee } from "@/components/motion/marquee";
+import { MarqueeTitle, PLAYER_SHELL_SPRING } from "@/components/motion/player-animations";
+import { useReduceMotion } from "../../settings/renderEffects";
 import { cn } from "@/lib/utils";
 import { HeartActiveIcon, HeartBrokenIcon, HeartIcon } from "@/ui/icons";
 import { shallowEqual, usePlayerSelector } from "../../../player/playerStore";
 import { useLibraryState } from "../../../player/playerStore";
 import { usePlayerUIState, playerUIStore } from "../../stores/playerUIStore";
 import { TrackArtwork } from "../TrackArtwork";
-import { ArtistLinks, useAlbumNavigation } from "../ArtistLinks";
+import { ArtistAvatarStack, ArtistLinks, useAlbumNavigation } from "../ArtistLinks";
 import { useTrackContextMenu } from "../TrackContextMenu";
 import { getVideoArtworkFallback } from "../../../datasource/youtube/artwork";
 import { SpotifyService } from "../../../services/SpotifyService";
 import type { DominantColorResult } from "../../hooks/useArtworkDominantColor";
 import { useDjTrackInfo } from "../../settings/playerAddons";
 import { DownloadButton } from "./DownloadButton";
+import { ExplicitBadge } from "../TrackMetaBadges";
 
 function getTrackDjInfo(track: { title: string; id: string }) {
   let hash = 0;
@@ -66,9 +70,7 @@ export function TrackInfo({ artworkUrl: propArtworkUrl, dominantColor: _propDomi
   const navigateAlbum = useAlbumNavigation();
   const { openTrackMenu, toggleTrackLike, openAlbumForTrack } = useTrackContextMenu();
   const currentTrack = state.currentTrack;
-  const titleViewportRef = useRef<HTMLDivElement>(null);
-  const titleTextRef = useRef<HTMLSpanElement>(null);
-  const [isTitleOverflowing, setIsTitleOverflowing] = useState(false);
+  const reduceMotion = useReduceMotion();
 
   const artistViewportRef = useRef<HTMLDivElement>(null);
   const artistTextRef = useRef<HTMLSpanElement>(null);
@@ -93,24 +95,6 @@ export function TrackInfo({ artworkUrl: propArtworkUrl, dominantColor: _propDomi
       active = false;
     };
   }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, currentTrack?.album]);
-
-  // Only scroll a title that actually overflows — a permanent marquee on short
-  // titles is noise. Measured rather than guessed from character count.
-  useLayoutEffect(() => {
-    const viewport = titleViewportRef.current;
-    const text = titleTextRef.current;
-    if (!viewport || !text) return;
-
-    const updateOverflow = () => {
-      setIsTitleOverflowing(text.scrollWidth - viewport.clientWidth > 1);
-    };
-    updateOverflow();
-
-    const observer = new ResizeObserver(updateOverflow);
-    observer.observe(viewport);
-    observer.observe(text);
-    return () => observer.disconnect();
-  }, [currentTrack?.title]);
 
   useLayoutEffect(() => {
     const viewport = artistViewportRef.current;
@@ -196,8 +180,10 @@ export function TrackInfo({ artworkUrl: propArtworkUrl, dominantColor: _propDomi
       onContextMenu={(event) => openTrackMenu(event, currentTrack)}
     >
       {uiState.showAlbumArt && (
-        <button
+        <motion.button
           type="button"
+          layoutId={reduceMotion || uiState.isLyricsFullscreen || uiState.isNowPlayingFullscreen ? undefined : "player-cover"}
+          transition={PLAYER_SHELL_SPRING}
           onClick={() => playerUIStore.openNowPlaying()}
           title="Open Now Playing view"
           className="group relative z-10 size-14 shrink-0 overflow-hidden rounded-md cursor-pointer shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -210,36 +196,24 @@ export function TrackInfo({ artworkUrl: propArtworkUrl, dominantColor: _propDomi
             artworkUrl={effectiveArtworkUrl}
             iconSize={22}
           />
-        </button>
+        </motion.button>
       )}
       <div className="relative z-10 flex min-w-0 flex-1 flex-col gap-0.5">
         <div className="flex items-center gap-1.5 min-w-0">
-          <div
-            ref={titleViewportRef}
+          <motion.div
+            layoutId={reduceMotion || uiState.isLyricsFullscreen || uiState.isNowPlayingFullscreen ? undefined : "player-title"}
+            transition={PLAYER_SHELL_SPRING}
             className="relative min-w-0 flex-1 overflow-hidden cursor-pointer"
             onClick={handleTitleClick}
             title={currentTrack.album ? `Go to album: ${currentTrack.album}` : `Go to album`}
           >
-            {/* Hidden measuring copy — Marquee duplicates its children, so width
-                must be read from a single stable node. */}
-            <span
-              ref={titleTextRef}
-              aria-hidden={isTitleOverflowing}
-              className={cn(
-                "block whitespace-nowrap text-sm font-medium text-foreground hover:text-primary transition-colors",
-                isTitleOverflowing && "invisible absolute",
-              )}
-            >
-              {currentTrack.title}
-            </span>
-            {isTitleOverflowing && (
-              <Marquee speed={22} gap="2.5rem" className="text-sm font-medium text-foreground hover:text-primary transition-colors">
-                <span className="whitespace-nowrap" title={currentTrack.title}>
-                  {currentTrack.title}
-                </span>
-              </Marquee>
-            )}
-          </div>
+            <MarqueeTitle
+              text={currentTrack.title}
+              reduceMotion={reduceMotion}
+              textClassName="text-sm font-medium text-foreground hover:text-primary transition-colors"
+              title={currentTrack.album ? `Go to album: ${currentTrack.album}` : currentTrack.title}
+            />
+          </motion.div>
           {showDjInfo && djInfo && (
             <span
               className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-primary/15 text-primary border border-primary/25 whitespace-nowrap shrink-0 select-none shadow-xs"
@@ -261,6 +235,12 @@ export function TrackInfo({ artworkUrl: propArtworkUrl, dominantColor: _propDomi
             aria-hidden="true"
             className="invisible absolute inline-flex items-center gap-1.5 whitespace-nowrap"
           >
+            {currentTrack.isExplicit && <ExplicitBadge className="size-[13px] text-[9px]" />}
+            <ArtistAvatarStack
+              artists={currentTrack.artists}
+              fallback={currentTrack.artist}
+              trackTitle={currentTrack.title}
+            />
             <ArtistLinks
               artists={currentTrack.artists}
               fallback={currentTrack.artist}
@@ -286,6 +266,12 @@ export function TrackInfo({ artworkUrl: propArtworkUrl, dominantColor: _propDomi
           {isArtistOverflowing ? (
             <Marquee speed={20} gap="2rem" className="text-xs text-muted-foreground">
               <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                {currentTrack.isExplicit && <ExplicitBadge className="size-[13px] text-[9px]" />}
+                <ArtistAvatarStack
+                  artists={currentTrack.artists}
+                  fallback={currentTrack.artist}
+                  trackTitle={currentTrack.title}
+                />
                 <ArtistLinks
                   artists={currentTrack.artists}
                   fallback={currentTrack.artist}
@@ -310,6 +296,12 @@ export function TrackInfo({ artworkUrl: propArtworkUrl, dominantColor: _propDomi
             </Marquee>
           ) : (
             <span className="inline-flex items-center gap-1.5 whitespace-nowrap truncate max-w-full">
+              {currentTrack.isExplicit && <ExplicitBadge className="size-[13px] text-[9px]" />}
+              <ArtistAvatarStack
+                artists={currentTrack.artists}
+                fallback={currentTrack.artist}
+                trackTitle={currentTrack.title}
+              />
               <ArtistLinks
                 artists={currentTrack.artists}
                 fallback={currentTrack.artist}

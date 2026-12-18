@@ -23,7 +23,8 @@ import type {
   Track,
   TrackRating,
 } from "../datasource/types";
-import { logInternalError, logInternalInfo, logInternalWarn } from "../internal/logging";
+import { logInternalError, logInternalInfo } from "../internal/logging";
+import { SoundCloudService } from "../services/SoundCloudService";
 import { getAppSetting, setAppSetting } from "../internal/appSettings";
 import { forgetTrackInPlaylist, rememberTrackInPlaylist } from "./playlistMembership";
 import {
@@ -42,6 +43,15 @@ import {
   removeLocalTrackFromPlaylist,
 } from "./localPlaylists";
 import { getSharedPlaylist } from "./playlistShare";
+import {
+  buildLocalLibrarySnapshot,
+  getLocalLibraryData,
+  hydrateLocalLibraryStore,
+  setLocalAlbumSaved,
+  setLocalArtistSubscribed,
+  setLocalPlaylistSaved,
+  setLocalTrackLiked,
+} from "./localLibraryStore";
 
 export type LibraryStatus = "restoring" | "signed-out" | "authorizing" | "loading" | "ready" | "error";
 
@@ -161,7 +171,14 @@ export class LibraryController {
 
     this.dataSource.onAuthExpired?.(() => this.markSessionExpired());
     this.dataSource.onAuthConfirmed?.((at) => this.setState({ sessionConfirmedAt: at }));
-    this.initializationPromise = this.hydrateDislikedTrackIds().then(() => this.restoreSession());
+    this.setState({ library: buildLocalLibrarySnapshot() });
+    this.initializationPromise = Promise.all([
+      this.hydrateDislikedTrackIds(),
+      hydrateLocalLibraryStore(),
+    ]).then(() => {
+      this.setState({ library: buildLocalLibrarySnapshot(this.state.library?.account) });
+      return this.restoreSession();
+    });
     return this.initializationPromise;
   }
 
@@ -271,14 +288,12 @@ export class LibraryController {
   private async restoreSession(): Promise<void> {
     try {
       const cachedLibrary = await this.dataSource.getCachedLibrary?.();
-      if (cachedLibrary) {
-        this.setState({
-          library: cachedLibrary,
-          status: cachedLibrary.account ? "ready" : "restoring",
-          sessionConfirmedAt: cachedLibrary.account ? Date.now() : null,
-          error: null,
-        });
-      }
+      this.setState({
+        library: buildLocalLibrarySnapshot(cachedLibrary?.account),
+        status: cachedLibrary?.account ? "ready" : "restoring",
+        sessionConfirmedAt: cachedLibrary?.account ? Date.now() : null,
+        error: null,
+      });
 
       /*
        * A missing stored credential is not the same thing as a missing sign-in. The keyring
@@ -385,14 +400,20 @@ export class LibraryController {
     try {
       const fellBackToAnotherAccount = await this.dataSource.signOut?.() ?? false;
       if (fellBackToAnotherAccount) {
-        this.setState({ status: "loading", library: null, authPrompt: null, error: null, sessionConfirmedAt: null });
+        this.setState({
+          status: "loading",
+          library: buildLocalLibrarySnapshot(),
+          authPrompt: null,
+          error: null,
+          sessionConfirmedAt: null,
+        });
         await this.refresh();
         return;
       }
       this.setState({
         status: "signed-out",
         authPrompt: null,
-        library: null,
+        library: buildLocalLibrarySnapshot(),
         pendingLikeTrackIds: new Set(),
         error: null,
         sessionConfirmedAt: null,
@@ -435,7 +456,7 @@ export class LibraryController {
     this.setAuthStage("session");
     try {
       await this.dataSource.selectAccount(id);
-      this.setState({ status: "loading", library: null, authPrompt: null, error: null });
+      this.setState({ status: "loading", library: buildLocalLibrarySnapshot(), authPrompt: null, error: null });
       // One attempt, unlike sign-in: the session is already established, so a partial library
       // here is a real failure rather than YouTube still catching up with a new login.
       this.setAuthStage("library");
@@ -462,7 +483,7 @@ export class LibraryController {
     this.setAuthStage("session");
     try {
       await this.dataSource.switchGoogleAccount(id);
-      this.setState({ status: "loading", library: null, authPrompt: null, error: null, sessionConfirmedAt: null });
+      this.setState({ status: "loading", library: buildLocalLibrarySnapshot(), authPrompt: null, error: null, sessionConfirmedAt: null });
       this.setAuthStage("library");
       await this.refresh();
     } catch (error) {
@@ -486,14 +507,14 @@ export class LibraryController {
         this.setState({
           status: "signed-out",
           authPrompt: null,
-          library: null,
+          library: buildLocalLibrarySnapshot(),
           pendingLikeTrackIds: new Set(),
           error: null,
           sessionConfirmedAt: null,
         });
         return;
       }
-      this.setState({ status: "loading", library: null, authPrompt: null, error: null, sessionConfirmedAt: null });
+      this.setState({ status: "loading", library: buildLocalLibrarySnapshot(), authPrompt: null, error: null, sessionConfirmedAt: null });
       await this.refresh();
     } catch (error) {
       this.setFailure("Unable to remove that account.", error);
@@ -502,7 +523,7 @@ export class LibraryController {
 
   async refresh(options: { background?: boolean; suppressFailure?: boolean } = {}): Promise<void> {
     if (!this.dataSource.getLibrary) return;
-    const isBackground = Boolean(options.background && this.state.library?.account);
+    const isBackground = Boolean(options.background && this.state.library?.account && this.state.library.account.name !== "Local");
     if (!isBackground) {
       this.setState({ status: "loading", authPrompt: null, error: null });
     }
@@ -512,7 +533,7 @@ export class LibraryController {
           (updatedLibrary) => {
             this.setState({
               status: "ready",
-              library: updatedLibrary,
+              library: buildLocalLibrarySnapshot(updatedLibrary.account),
               authPrompt: null,
               error: null,
               sessionConfirmedAt: this.state.sessionConfirmedAt || Date.now(),
@@ -540,18 +561,19 @@ export class LibraryController {
   }
 
   private applyLibrary(library: LibrarySnapshot): void {
+    const localSnapshot = buildLocalLibrarySnapshot(library.account);
     this.setState({
       status: "ready",
-      library,
+      library: localSnapshot,
       authPrompt: null,
       error: null,
       sessionConfirmedAt: this.state.sessionConfirmedAt || Date.now(),
     });
     logInternalInfo("LibraryController.refresh success", {
-      albumCount: library.albums.length,
-      playlistCount: library.playlists.length,
-      likedSongCount: library.likedSongs.length,
-      recentTrackCount: library.recentlyPlayed.length,
+      albumCount: localSnapshot.albums.length,
+      playlistCount: localSnapshot.playlists.length,
+      likedSongCount: localSnapshot.likedSongs.length,
+      recentTrackCount: localSnapshot.recentlyPlayed.length,
     });
   }
 
@@ -559,7 +581,9 @@ export class LibraryController {
     if (!library) return false;
     return library.playlists.length > 0
       || library.albums.length > 0
-      || library.likedSongs.length > 0;
+      || library.likedSongs.length > 0
+      || library.recentlyPlayed.length > 0
+      || Boolean(library.account?.name);
   }
 
   private async refreshAfterSignIn(): Promise<void> {
@@ -620,6 +644,9 @@ export class LibraryController {
     artistId: string,
     onUpdate?: (artist: ArtistPage) => void,
   ): Promise<ArtistPage> {
+    if (/^sc_user_(\d+)$/i.test(artistId.trim())) {
+      return SoundCloudService.getArtistPage(artistId);
+    }
     if (!this.dataSource.getArtist) {
       throw new Error("Artist pages are unavailable.");
     }
@@ -627,39 +654,10 @@ export class LibraryController {
   }
 
   async setArtistSubscribed(artist: Artist, subscribed: boolean): Promise<void> {
-    if (!this.dataSource.setArtistSubscribed) {
-      throw new Error("Subscribing to artists is unavailable.");
-    }
-    if (this.state.status === "signed-out" || !this.state.library) {
-      throw new Error("Sign in to YouTube Music to update subscriptions.");
-    }
-    let channelId = artist.id;
-    if (!channelId.startsWith("UC")) {
-      try {
-        const searchRes = await this.dataSource.search?.(artist.name);
-        const matched = searchRes?.artists?.find((a) => a.id.startsWith("UC"));
-        if (matched?.id) {
-          channelId = matched.id;
-        }
-      } catch {}
-    }
-
-    if (channelId.startsWith("UC")) {
-      await this.dataSource.setArtistSubscribed(channelId, subscribed);
-    }
-
-    if (this.state.library) {
-      const currentArtists = this.state.library.artists ?? [];
-      const nextArtists = subscribed
-        ? [artist, ...currentArtists.filter((a) => a.id !== artist.id)]
-        : currentArtists.filter((a) => a.id !== artist.id);
-      this.setState({
-        library: {
-          ...this.state.library,
-          artists: nextArtists,
-        },
-      });
-    }
+    setLocalArtistSubscribed(artist, subscribed);
+    this.setState({
+      library: buildLocalLibrarySnapshot(this.state.library?.account),
+    });
   }
 
   /**
@@ -752,48 +750,18 @@ export class LibraryController {
   }
 
   async setAlbumSaved(album: Album, saved: boolean): Promise<void> {
-    const previousLibrary = this.state.library;
-    const normalize = (str?: string) => str?.trim().toLowerCase().replace(/\s+/g, " ") || "";
-    const targetTitle = normalize(album.title);
-    const targetArtist = normalize(album.artist);
-    const sameAlbum = (item: Album) =>
-      item.id === album.id
-      || Boolean(album.playlistId && item.playlistId === album.playlistId)
-      || Boolean(album.playlistId && item.id === album.playlistId)
-      || Boolean(item.playlistId && item.playlistId === album.id)
-      || (Boolean(targetTitle && normalize(item.title) === targetTitle) && (!targetArtist || !item.artist || normalize(item.artist) === targetArtist));
-    const albums = saved
-      ? [album, ...(previousLibrary?.albums ?? []).filter((item) => !sameAlbum(item))]
-      : (previousLibrary?.albums ?? []).filter((item) => !sameAlbum(item));
-
-    if (previousLibrary) {
-      this.setState({ library: { ...previousLibrary, albums } });
-    } else {
-      const fallbackLibrary: LibrarySnapshot = {
-        account: { name: "User" },
-        playlists: [],
-        albums,
-        artists: [],
-        likedSongsPlaylist: { id: "LM", title: "Liked Songs", owner: "You" },
-        likedSongs: [],
-        recentlyPlayed: [],
-      };
-      this.setState({ library: fallbackLibrary });
-    }
-
-    if (this.dataSource.setAlbumSaved && this.state.status !== "signed-out") {
-      try {
-        await this.dataSource.setAlbumSaved(album, saved);
-      } catch (error) {
-        logInternalWarn("LibraryController.setAlbumSaved remote sync failed, keeping local state", {
-          albumId: album.id,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
-    }
+    setLocalAlbumSaved(album, saved);
+    this.setState({
+      library: buildLocalLibrarySnapshot(this.state.library?.account),
+    });
   }
 
   async getPlaylistTracks(playlist: Playlist, onUpdate?: (tracks: Track[]) => void): Promise<Track[]> {
+    if (playlist.id === "LM" || playlist.kind === "liked-songs") {
+      const liked = [...getLocalLibraryData().likedSongs];
+      onUpdate?.(liked);
+      return liked;
+    }
     if (playlist.id.startsWith("shared-playlist:")) {
       const found = getSharedPlaylist(playlist.id);
       if (found) {
@@ -824,6 +792,12 @@ export class LibraryController {
     pageKey?: string,
     onUpdate?: (page: TrackPage) => void,
   ): Promise<TrackPage> {
+    if (playlist.id === "LM" || playlist.kind === "liked-songs") {
+      const tracks = pageKey ? [] : [...getLocalLibraryData().likedSongs];
+      const page = { tracks, hasMore: false };
+      if (tracks.length > 0) onUpdate?.(page);
+      return page;
+    }
     if (playlist.id.startsWith("shared-playlist:")) {
       const found = getSharedPlaylist(playlist.id);
       const tracks = pageKey ? [] : (found?.tracks ?? []);
@@ -873,61 +847,27 @@ export class LibraryController {
     track: Track,
     playlist: Playlist,
   ): Promise<"added" | "already-present"> {
-    if (track.source === "local") {
-      // A local playlist is a list of file paths, not of tracks, so a local song joins it by
-      // path. (Local songs in a *YouTube* playlist can't be sent to YouTube at all, so those
-      // are shadowed in local storage instead — that is what addLocalTrackToPlaylist does.)
-      if (isLocalPlaylist(playlist)) {
-        if (!track.localPath) {
-          throw new Error("This song has no file on disk to add.");
-        }
-        const paths = getLocalPlaylist(playlist.id)?.paths ?? [];
-        if (paths.includes(track.localPath)) return "already-present";
-        addLocalPlaylistPath(playlist.id, track.localPath);
-        return "added";
+    if (track.source === "local" && isLocalPlaylist(playlist)) {
+      if (!track.localPath) {
+        throw new Error("This song has no file on disk to add.");
       }
-      return addLocalTrackToPlaylist(track, playlist);
+      const paths = getLocalPlaylist(playlist.id)?.paths ?? [];
+      if (paths.includes(track.localPath)) return "already-present";
+      addLocalPlaylistPath(playlist.id, track.localPath);
+      return "added";
     }
-    if (!this.dataSource.addTrackToPlaylist) {
-      throw new Error("Adding songs to playlists is unavailable.");
+    const result = addLocalTrackToPlaylist(track, playlist);
+    if (result === "added") {
+      rememberTrackInPlaylist(track, playlist);
     }
-    if (this.state.status === "signed-out" || !this.state.library) {
-      throw new Error("Sign in to YouTube Music before adding songs to playlists.");
-    }
-    const result = await this.dataSource.addTrackToPlaylist(track, playlist);
-    rememberTrackInPlaylist(track, playlist);
     return result;
   }
 
-  /**
-   * Adds several tracks to a playlist, reporting progress as it goes.
-   *
-   * Sequential rather than parallel: YouTube rejects rapid bursts of playlist edits, and a
-   * partially-applied batch is far more confusing than a slow one. Failures are collected
-   * rather than thrown so one bad track cannot abandon the rest.
-   */
   async addTracksToPlaylist(
     tracks: Track[],
     playlist: Playlist,
     onProgress?: (done: number, total: number) => void,
   ): Promise<{ added: number; alreadyPresent: number; failed: number }> {
-    if (
-      !isLocalPlaylist(playlist)
-      && tracks.every((t) => t.source !== "local")
-      && this.dataSource.addTracksToPlaylist
-    ) {
-      if (this.state.status === "signed-out" || !this.state.library) {
-        throw new Error("Sign in to YouTube Music before adding songs to playlists.");
-      }
-      onProgress?.(0, tracks.length);
-      const result = await this.dataSource.addTracksToPlaylist(tracks, playlist);
-      for (const track of tracks) {
-        rememberTrackInPlaylist(track, playlist);
-      }
-      onProgress?.(tracks.length, tracks.length);
-      return result;
-    }
-
     let added = 0;
     let alreadyPresent = 0;
     let failed = 0;
@@ -947,63 +887,21 @@ export class LibraryController {
       onProgress?.(index + 1, tracks.length);
     }
 
-    logInternalInfo("LibraryController.addTracksToPlaylist", {
-      playlistId: playlist.id,
-      added,
-      alreadyPresent,
-      failed,
-    });
     return { added, alreadyPresent, failed };
   }
 
   async removeTrackFromPlaylist(track: Track, playlist: Playlist): Promise<void> {
     forgetTrackInPlaylist(track, playlist);
-    if (track.source === "local") {
-      if (isLocalPlaylist(playlist)) {
-        if (track.localPath) removeLocalPlaylistTrack(playlist.id, track.localPath);
-        return;
-      }
-      removeLocalTrackFromPlaylist(track, playlist);
+    if (track.source === "local" && isLocalPlaylist(playlist)) {
+      if (track.localPath) removeLocalPlaylistTrack(playlist.id, track.localPath);
       return;
     }
-    if (!this.dataSource.removeTrackFromPlaylist) {
-      logInternalError("LibraryController.removeTrackFromPlaylist unavailable", {
-        dataSource: this.dataSource.constructor.name,
-        trackId: track.id,
-        playlistId: playlist.id,
-      });
-      throw new Error("Removing songs from playlists is unavailable.");
-    }
-    if (this.state.status === "signed-out" || !this.state.library) {
-      throw new Error("Sign in to YouTube Music before removing songs from playlists.");
-    }
-    return this.dataSource.removeTrackFromPlaylist(track, playlist);
+    removeLocalTrackFromPlaylist(track, playlist);
   }
 
   async removeTracksFromPlaylist(tracks: Track[], playlist: Playlist): Promise<void> {
     for (const track of tracks) {
-      forgetTrackInPlaylist(track, playlist);
-    }
-    const localTracks = tracks.filter((t) => t.source === "local");
-    const remoteTracks = tracks.filter((t) => t.source !== "local");
-
-    for (const track of localTracks) {
-      if (isLocalPlaylist(playlist)) {
-        if (track.localPath) removeLocalPlaylistTrack(playlist.id, track.localPath);
-      } else {
-        removeLocalTrackFromPlaylist(track, playlist);
-      }
-    }
-
-    if (remoteTracks.length === 0) return;
-
-    if (this.dataSource.removeTracksFromPlaylist) {
-      return this.dataSource.removeTracksFromPlaylist(remoteTracks, playlist);
-    }
-    if (this.dataSource.removeTrackFromPlaylist) {
-      for (const track of remoteTracks) {
-        await this.dataSource.removeTrackFromPlaylist(track, playlist);
-      }
+      await this.removeTrackFromPlaylist(track, playlist);
     }
   }
 
@@ -1022,27 +920,11 @@ export class LibraryController {
    */
   async createPlaylist(
     title: string,
-    options: { local?: boolean; trackIds?: string[] } = {},
+    _options: { local?: boolean; trackIds?: string[] } = {},
   ): Promise<Playlist> {
     const trimmed = title.trim();
     if (!trimmed) throw new Error("Give the playlist a name.");
-
-    if (options.local) {
-      return localPlaylistToPlaylist(createLocalPlaylist(trimmed));
-    }
-    if (!this.dataSource.createPlaylist) {
-      throw new Error("Creating playlists is unavailable.");
-    }
-    if (this.state.status === "signed-out" || !this.state.library) {
-      throw new Error("Sign in to YouTube Music to create playlists.");
-    }
-
-    const created = await this.dataSource.createPlaylist(trimmed, options.trackIds);
-    // Shown immediately, then reconciled — a new playlist that takes a full library sync to
-    // appear reads as a failure.
-    const library = this.state.library;
-    this.setState({ library: { ...library, playlists: [created, ...library.playlists] } });
-    return created;
+    return localPlaylistToPlaylist(createLocalPlaylist(trimmed));
   }
 
   async renamePlaylist(playlist: Playlist, title: string): Promise<void> {
@@ -1053,27 +935,11 @@ export class LibraryController {
       renameLocalPlaylist(playlist.id, trimmed);
       return;
     }
-    if (!this.dataSource.renamePlaylist) {
-      throw new Error("Renaming playlists is unavailable.");
-    }
-
-    const previousLibrary = this.state.library;
-    if (previousLibrary) {
-      this.setState({
-        library: {
-          ...previousLibrary,
-          playlists: previousLibrary.playlists.map((item) =>
-            item.id === playlist.id ? { ...item, title: trimmed } : item,
-          ),
-        },
-      });
-    }
-
-    try {
-      await this.dataSource.renamePlaylist(playlist, trimmed);
-    } catch (error) {
-      if (previousLibrary) this.setState({ library: previousLibrary });
-      throw error;
+    const localData = getLocalLibraryData();
+    const match = localData.playlists.find((item) => item.id === playlist.id);
+    if (match) {
+      setLocalPlaylistSaved({ ...match, title: trimmed }, true);
+      this.setState({ library: buildLocalLibrarySnapshot(this.state.library?.account) });
     }
   }
 
@@ -1120,26 +986,8 @@ export class LibraryController {
       deleteLocalPlaylist(playlist.id);
       return;
     }
-    if (!this.dataSource.deletePlaylist) {
-      throw new Error("Deleting playlists is unavailable.");
-    }
-
-    const previousLibrary = this.state.library;
-    if (previousLibrary) {
-      this.setState({
-        library: {
-          ...previousLibrary,
-          playlists: previousLibrary.playlists.filter((item) => item.id !== playlist.id),
-        },
-      });
-    }
-
-    try {
-      await this.dataSource.deletePlaylist(playlist);
-    } catch (error) {
-      if (previousLibrary) this.setState({ library: previousLibrary });
-      throw error;
-    }
+    setLocalPlaylistSaved(playlist, false);
+    this.setState({ library: buildLocalLibrarySnapshot(this.state.library?.account) });
   }
 
   /**
@@ -1166,44 +1014,10 @@ export class LibraryController {
   }
 
   async setPlaylistSaved(playlist: Playlist, saved: boolean): Promise<void> {
-    const previousLibrary = this.state.library;
-    const normalizedId = playlist.id.replace(/^VL/, "");
-    const playlists = saved
-      ? [
-          { ...playlist, isSaved: true, isEditable: playlist.isEditable ?? false },
-          ...(previousLibrary?.playlists ?? []).filter(
-            (item) => item.id.replace(/^VL/, "") !== normalizedId,
-          ),
-        ]
-      : (previousLibrary?.playlists ?? []).filter(
-          (item) => item.id.replace(/^VL/, "") !== normalizedId,
-        );
-
-    if (previousLibrary) {
-      this.setState({ library: { ...previousLibrary, playlists } });
-    } else {
-      const fallbackLibrary: LibrarySnapshot = {
-        account: { name: "User" },
-        playlists,
-        albums: [],
-        artists: [],
-        likedSongsPlaylist: { id: "LM", title: "Liked Songs", owner: "You" },
-        likedSongs: [],
-        recentlyPlayed: [],
-      };
-      this.setState({ library: fallbackLibrary });
-    }
-
-    if (this.dataSource.setPlaylistSaved && this.state.status !== "signed-out") {
-      try {
-        await this.dataSource.setPlaylistSaved(playlist, saved);
-      } catch (error) {
-        logInternalWarn("LibraryController.setPlaylistSaved remote sync failed, keeping local state", {
-          playlistId: playlist.id,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
-    }
+    setLocalPlaylistSaved(playlist, saved);
+    this.setState({
+      library: buildLocalLibrarySnapshot(this.state.library?.account),
+    });
   }
 
   isTrackLiked(trackId: string): boolean {
@@ -1215,12 +1029,7 @@ export class LibraryController {
   }
 
   /**
-   * The rating a track currently has.
-   *
-   * Likes are read from the library snapshot, which YouTube gives us. Dislikes are read from a
-   * local set, because there is no "disliked songs" list to fetch back — YouTube stores the
-   * rating but never hands it to us in bulk. Mirroring it locally is what lets the button show
-   * the right state after a restart instead of silently resetting to neutral.
+   * The rating a track currently has (stored locally on this machine).
    */
   getTrackRating(trackId: string): TrackRating {
     if (this.isTrackLiked(trackId)) return "like";
@@ -1228,62 +1037,21 @@ export class LibraryController {
   }
 
   async setTrackRating(track: Track, rating: TrackRating): Promise<void> {
-    const applyRating = this.dataSource.setTrackRating
-      ? (value: TrackRating) => this.dataSource.setTrackRating!(track, value)
-      : this.dataSource.setTrackLiked && rating !== "dislike"
-        // A source with only setTrackLiked can still like and unlike; dislike is what it cannot do.
-        ? (value: TrackRating) => this.dataSource.setTrackLiked!(track, value === "like")
-        : null;
-
-    if (!applyRating) {
-      throw new Error(
-        rating === "dislike" ? "Disliking songs is unavailable." : "Liking songs is unavailable.",
-      );
-    }
-    if (this.state.status === "signed-out" || !this.state.library) {
-      throw new Error("Sign in to like");
-    }
     if (this.state.pendingLikeTrackIds.has(track.id)) return;
 
-    const previousLibrary = this.state.library;
-    const previousDisliked = new Set(this.dislikedTrackIds);
-    const pendingLikeTrackIds = new Set(this.state.pendingLikeTrackIds);
-    pendingLikeTrackIds.add(track.id);
-
-    /*
-     * Applied optimistically, and both lists move together: a rating is one value, so liking a
-     * disliked song must clear the dislike rather than leave the track in both states.
-     */
-    const likedSongs = rating === "like"
-      ? [track, ...previousLibrary.likedSongs.filter((item) => item.id !== track.id)]
-      : previousLibrary.likedSongs.filter((item) => item.id !== track.id);
-
+    setLocalTrackLiked(track, rating === "like");
     if (rating === "dislike") this.dislikedTrackIds.add(track.id);
     else this.dislikedTrackIds.delete(track.id);
     this.persistDislikedTrackIds();
 
     this.setState({
-      library: { ...previousLibrary, likedSongs },
-      pendingLikeTrackIds,
+      library: buildLocalLibrarySnapshot(this.state.library?.account),
     });
 
     if (typeof window !== "undefined" && (rating === "none" || rating === "dislike")) {
       window.dispatchEvent(
-        new CustomEvent("opentune:track-unliked", { detail: { trackId: track.id } })
+        new CustomEvent("opentune:track-unliked", { detail: { trackId: track.id } }),
       );
-    }
-
-    try {
-      await applyRating(rating);
-    } catch (error) {
-      this.setState({ library: previousLibrary });
-      this.dislikedTrackIds = previousDisliked;
-      this.persistDislikedTrackIds();
-      throw error;
-    } finally {
-      const nextPending = new Set(this.state.pendingLikeTrackIds);
-      nextPending.delete(track.id);
-      this.setState({ pendingLikeTrackIds: nextPending });
     }
   }
 

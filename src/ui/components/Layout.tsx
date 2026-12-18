@@ -6,13 +6,6 @@ import { useAmbientArtwork } from "../stores/ambientArtworkStore";
 import { Sidebar } from "./Sidebar";
 import type { Album, Artist, Playlist } from "../../datasource/types";
 import {
-  SIDEBAR_EXPANDED_WIDTH,
-  SIDEBAR_MIN_EXPANDED_WIDTH,
-  SIDEBAR_MAX_EXPANDED_WIDTH,
-  useSidebarMode,
-  setSidebarMode,
-} from "../settings/sidebarMode";
-import {
   DEFAULT_QUEUE_PANEL_WIDTH,
   MIN_QUEUE_PANEL_WIDTH,
   MAX_QUEUE_PANEL_WIDTH,
@@ -22,6 +15,8 @@ interface LayoutProps {
   children: ReactNode;
   sidebarWidth: number;
   onSidebarWidthChange?: (width: number) => void;
+  activeView?: string;
+  onNavigateHome?: () => void;
   onNavigateAlbum: (album: Album) => void;
   onNavigatePlaylist: (playlist: Playlist) => void;
   onNavigateArtist: (artist: Artist) => void;
@@ -32,6 +27,7 @@ interface LayoutProps {
   onNavigateDownloads: () => void;
   onNavigateReleases: () => void;
   onNavigateLocalFiles: () => void;
+  onOpenProfile?: () => void;
   onSearch: (query: string, openInNewTab?: boolean) => void;
   showSearchBar: boolean;
   onOpenSearch: () => void;
@@ -65,6 +61,8 @@ export function Layout({
   children, 
   sidebarWidth,
   onSidebarWidthChange,
+  activeView,
+  onNavigateHome,
   onNavigateAlbum,
   onNavigatePlaylist,
   onNavigateArtist,
@@ -75,6 +73,7 @@ export function Layout({
   onNavigateDownloads,
   onNavigateReleases,
   onNavigateLocalFiles,
+  onOpenProfile,
   onSearch: _onSearch,
   showSearchBar: _showSearchBar,
   onOpenSearch: _onOpenSearch,
@@ -92,53 +91,8 @@ export function Layout({
   isQueuePanelCollapsed = false,
   scrollKey,
 }: LayoutProps) {
-  const [isDraggingLeft, setIsDraggingLeft] = useState(false);
   const [isDraggingRight, setIsDraggingRight] = useState(false);
-  const leftDragRef = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null);
   const rightDragRef = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null);
-  const sidebarMode = useSidebarMode();
-
-  const handleLeftResizePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return;
-    event.preventDefault();
-    event.stopPropagation();
-    event.currentTarget.setPointerCapture(event.pointerId);
-
-    if (sidebarMode !== "expanded") {
-      setSidebarMode("expanded");
-    }
-
-    leftDragRef.current = {
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startWidth: sidebarWidth,
-    };
-    setIsDraggingLeft(true);
-  };
-
-  const handleLeftResizePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
-    const drag = leftDragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    event.preventDefault();
-
-    const delta = event.clientX - drag.startX;
-    const clamped = Math.round(
-      Math.max(SIDEBAR_MIN_EXPANDED_WIDTH, Math.min(SIDEBAR_MAX_EXPANDED_WIDTH, drag.startWidth + delta)),
-    );
-    onSidebarWidthChange?.(clamped);
-  };
-
-  const handleLeftResizePointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
-    const drag = leftDragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    try {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    } catch {
-      // ignore
-    }
-    leftDragRef.current = null;
-    setIsDraggingLeft(false);
-  };
 
   const handleRightResizePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
@@ -357,14 +311,15 @@ export function Layout({
       <div
         className={cn(
           "relative flex min-h-0 min-w-0 flex-1",
-          (isDraggingLeft || isDraggingRight) && "select-none",
+          isDraggingRight && "select-none",
         )}
       >
         {!hideSidebar && (
           <Sidebar
             width={sidebarWidth}
-            isResizing={isDraggingLeft}
             onWidthChange={onSidebarWidthChange ?? (() => {})}
+            activeView={activeView}
+            onNavigateHome={onNavigateHome}
             onNavigateAlbum={onNavigateAlbum}
             onNavigatePlaylist={onNavigatePlaylist}
             onNavigateArtist={onNavigateArtist}
@@ -375,54 +330,21 @@ export function Layout({
             onNavigateDownloads={onNavigateDownloads}
             onNavigateReleases={onNavigateReleases}
             onNavigateLocalFiles={onNavigateLocalFiles}
+            onOpenProfile={onOpenProfile}
           />
         )}
 
-        {/* Left Sidebar Resize Slider */}
-        {!hideSidebar && (
-          onSidebarWidthChange ? (
-            <div
-              role="separator"
-              aria-orientation="vertical"
-              aria-label="Resize library sidebar"
-              tabIndex={0}
-              className={cn(
-                "group relative z-20 flex h-full w-2 shrink-0 cursor-col-resize select-none items-center justify-center transition-colors",
-                "before:absolute before:-inset-x-1.5 before:inset-y-0 before:z-10",
-                isDraggingLeft && "cursor-col-resize",
-              )}
-              onPointerDown={handleLeftResizePointerDown}
-              onPointerMove={handleLeftResizePointerMove}
-              onPointerUp={handleLeftResizePointerUp}
-              onPointerCancel={handleLeftResizePointerUp}
-              onDoubleClick={() => {
-                if (sidebarMode !== "expanded") setSidebarMode("expanded");
-                onSidebarWidthChange(SIDEBAR_EXPANDED_WIDTH);
-              }}
-            >
-              <div
-                className={cn(
-                  "h-full w-0.5 rounded-full transition-colors duration-150",
-                  isDraggingLeft
-                    ? "bg-white/40"
-                    : "bg-transparent group-hover:bg-white/20",
-                )}
-              />
-            </div>
-          ) : (
-            <div className="w-2 shrink-0" aria-hidden="true" />
-          )
-        )}
-        {/* No backdrop-blur: `bg-background` is fully opaque, so a backdrop filter here costs a
-            composited layer and a blur pass to render something nothing can see through. */}
+        {!hideSidebar && <div className="w-1 shrink-0" aria-hidden="true" />}
+        {/* Single Liner-style rounded pane with one unified padding boundary so full-bleed
+            heroes meet the edges cleanly with zero nested container seam. */}
         <div
           className={cn(
             "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
             fullBleedContent
               ? "p-0 gap-0 rounded-none bg-black"
               : isLyricsOpen
-                ? "p-0 gap-0 rounded-2xl bg-card overflow-hidden border-0"
-                : "gap-3 px-4 pt-2 rounded-2xl bg-background",
+                ? "p-0 gap-0 rounded-[14px] bg-background border border-white/[0.06]"
+                : "p-0 gap-0 rounded-[14px] bg-background border border-white/[0.06]",
           )}
         >
           {/*
@@ -474,8 +396,8 @@ export function Layout({
                   fullBleedContent
                     ? "p-0 pb-0 scroll-pb-0 rounded-none overflow-hidden bg-black"
                     : isLyricsOpen
-                      ? "p-0 pb-0 scroll-pb-0 rounded-2xl overflow-hidden bg-card"
-                      : "rounded-xl px-4 pt-1 pb-28 scroll-pb-28",
+                      ? "p-0 pb-0 scroll-pb-0 rounded-[14px] overflow-hidden bg-background"
+                      : "px-6 pt-5 pb-28 scroll-pb-28",
                 )}
                 data-page-scroll-root
               >

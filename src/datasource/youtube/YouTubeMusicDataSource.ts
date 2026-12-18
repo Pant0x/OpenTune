@@ -10,12 +10,13 @@ import { isTauriEnvironment } from "@/lib/oauthService";
  * the startup win is real but it is not worth a client nobody can sign in to, and the split
  * needs to be reproduced and tested against a live session before it goes back.
  */
-import { ClientType, Innertube, Platform, Types, YTNodes, YTMusic } from "youtubei.js";
+import { ClientType, Innertube, Platform, Types, YTNodes } from "youtubei.js";
 import { getAppSetting, removeAppSetting, setAppSetting } from "../../internal/appSettings";
 import { createSerialQueue } from "../../internal/asyncQueue";
 import { clearCache, getCachedJson, setCachedJson } from "../../internal/cache";
 import { logInternalDebug, logInternalError, logInternalInfo, logInternalWarn } from "../../internal/logging";
 import { mintPoToken, warmPoToken } from "./poToken";
+import { searchYouTubeDataApi } from "../../services/ExternalMusicApis";
 import { AuthExpiredError, DataSource, type StreamData } from "../DataSource";
 import type {
   AccountOption,
@@ -34,6 +35,9 @@ import type {
   FeedNotification,
   LibrarySnapshot,
   Lyrics,
+  LyricsAlternative,
+  LyricsSyncLevel,
+  LyricWord,
   LyricsSourceAttempt,
   Playlist,
   ResolvedLink,
@@ -55,7 +59,7 @@ import {
   unmetPrecondition,
 } from "./lyricsSources";
 import { getPreferredLyricsSourceId } from "../../internal/lyricsSourcePreference";
-import { isVideoId, looksLikeYouTubeLink, parseYouTubeLink } from "./links";
+import { isVideoId, looksLikeOpenTuneLink, looksLikeYouTubeLink, parseOpenTuneLink, parseYouTubeLink } from "./links";
 import { isTrackDownloaded } from "../../player/offlineStore";
 import {
   getDownloadQuality,
@@ -64,10 +68,16 @@ import {
   type AudioQuality,
 } from "../../internal/audioQuality";
 import {
+  usesYouTubeHistorySync,
+  usesYouTubeLibrarySync,
+  usesYouTubeLikesSync,
   usesYouTubeScrobbling,
 } from "../../ui/settings/youtubeAccount";
 import { usesRustAudioEngine } from "../../ui/settings/audioEngine";
-import { SpotifyService } from "../../services/SpotifyService";
+import { SpotifyService, type SpotifyCatalogSearchResult } from "../../services/SpotifyService";
+import { SoundCloudService, isSoundCloudId } from "../../services/SoundCloudService";
+import { GeniusService } from "../../services/GeniusService";
+import { mergeMultiSourceSearch } from "../multiSourceSearch";
 import {
   getLiveCookie,
   notifyAuthRejected,
@@ -1477,7 +1487,7 @@ export class YouTubeMusicDataSource extends DataSource {
    * the same list, and kept only when it is the sole representation of that track on offer.
    */
   private isSpecialAudioVersion(title: string): boolean {
-    return /\b(?:remix|slowed|reverb|speed\s*up|nightcore|edit|flip|mix|mashup|bootleg|prod|type\s*beat|instrumental|cover|live|acoustic|unreleased|demo|leak)\b/i.test(title);
+    return /\b(?:remix|slowed|reverb|speed\s*up|sped\s*up|nightcore|edit|flip|mix|mashup|bootleg|prod|type\s*beat|instrumental|cover|live|acoustic|unreleased|demo|leak|reupload|snippet|cdq)\b/i.test(title);
   }
 
   private songOrVideoItems(items: readonly MusicItem[]): MusicItem[] {
@@ -1488,9 +1498,8 @@ export class YouTubeMusicDataSource extends DataSource {
         const rawArtist = this.getArtistName(item) || "";
         const cleanTitle = cleanSongTitle(rawTitle).toLowerCase().trim();
         const cleanArtist = cleanArtistName(rawArtist).toLowerCase().trim();
-        if (cleanTitle) {
-          if (cleanArtist) songKeys.add(`${cleanTitle}::${cleanArtist}`);
-          songKeys.add(cleanTitle);
+        if (cleanTitle && cleanArtist) {
+          songKeys.add(`${cleanTitle}::${cleanArtist}`);
         }
       }
     }
@@ -1504,9 +1513,6 @@ export class YouTubeMusicDataSource extends DataSource {
         const cleanTitle = cleanSongTitle(rawTitle).toLowerCase().trim();
         const cleanArtist = cleanArtistName(rawArtist).toLowerCase().trim();
         if (cleanTitle && cleanArtist && songKeys.has(`${cleanTitle}::${cleanArtist}`)) {
-          return false;
-        }
-        if (cleanTitle && songKeys.has(cleanTitle)) {
           return false;
         }
         return true;
@@ -3808,13 +3814,6 @@ export class YouTubeMusicDataSource extends DataSource {
     } else {
       fallbackCookie = await invoke<string | null>("delete_youtube_music_cookie");
     }
-    try {
-      await clearCache();
-    } catch (error) {
-      logInternalWarn("YouTubeMusicDataSource.signOut cache clear failed", {
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
     this.musicCookie = fallbackCookie;
     this.resetMusicSessionSelection();
     this.resetMusicClients();
@@ -3855,13 +3854,6 @@ export class YouTubeMusicDataSource extends DataSource {
     this.musicCookie = cookie;
     this.resetMusicSessionSelection();
     this.resetMusicClients();
-    try {
-      await clearCache();
-    } catch (error) {
-      logInternalWarn("YouTubeMusicDataSource.switchGoogleAccount cache clear failed", {
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
     await this.getMusicClient();
     logInternalInfo("YouTubeMusicDataSource.switchGoogleAccount success");
   }
@@ -3888,13 +3880,6 @@ export class YouTubeMusicDataSource extends DataSource {
     this.musicCookie = newActiveCookie;
     this.resetMusicSessionSelection();
     this.resetMusicClients();
-    try {
-      await clearCache();
-    } catch (error) {
-      logInternalWarn("YouTubeMusicDataSource.removeGoogleAccount cache clear failed", {
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
     if (outcome === "signed-out") {
       logInternalInfo("YouTubeMusicDataSource.removeGoogleAccount success (signed out)");
       return outcome;
@@ -3909,7 +3894,31 @@ export class YouTubeMusicDataSource extends DataSource {
     if (cached?.account?.name) {
       this.musicAccountName = cached.account.name;
     }
-    return cached;
+    return cached ? this.applyLibrarySyncPreferences(cached) : null;
+  }
+
+  private applyLibrarySyncPreferences(library: LibrarySnapshot): LibrarySnapshot {
+    const syncLibrary = usesYouTubeLibrarySync();
+    const syncLikes = usesYouTubeLikesSync();
+    const syncHistory = usesYouTubeHistorySync();
+
+    return {
+      ...library,
+      albums: syncLibrary ? library.albums : [],
+      artists: syncLibrary ? library.artists : [],
+      playlists: syncLibrary ? library.playlists : [],
+      librarySongs: syncLibrary ? library.librarySongs : [],
+      likedSongsPlaylist: syncLikes
+        ? library.likedSongsPlaylist
+        : {
+            id: LIKED_SONGS_PLAYLIST_ID,
+            title: "Liked Songs",
+            owner: "",
+            kind: "liked-songs",
+          },
+      likedSongs: syncLikes ? library.likedSongs : [],
+      recentlyPlayed: syncHistory ? library.recentlyPlayed : [],
+    };
   }
 
   async getLibrary(
@@ -3924,7 +3933,7 @@ export class YouTubeMusicDataSource extends DataSource {
         void this.refreshLibrary(cacheKey)
           // Delivered whether or not the cache write reported a change: a failed write also
           // reports "unchanged", and that used to throw away a perfectly good refresh.
-          .then(({ value }) => onUpdate?.(value))
+          .then(({ value }) => onUpdate?.(this.applyLibrarySyncPreferences(value)))
           .catch((error) => {
             logInternalWarn("YouTubeMusicDataSource.getLibrary background refresh failed", {
               error: error instanceof Error ? error.message : String(error),
@@ -3937,14 +3946,14 @@ export class YouTubeMusicDataSource extends DataSource {
             onError?.(error);
           });
       }, 0);
-      return cached;
+      return this.applyLibrarySyncPreferences(cached);
     }
 
     if (cached) {
       logInternalWarn("YouTubeMusicDataSource.getLibrary ignoring empty cache entry");
     }
 
-    return (await this.refreshLibrary(cacheKey)).value;
+    return this.applyLibrarySyncPreferences((await this.refreshLibrary(cacheKey)).value);
   }
 
   private hasLibraryContent(library: LibrarySnapshot): boolean {
@@ -3994,22 +4003,38 @@ export class YouTubeMusicDataSource extends DataSource {
       }
     }
 
+    const syncLibrary = usesYouTubeLibrarySync();
+    const syncLikes = usesYouTubeLikesSync();
+    const syncHistory = usesYouTubeHistorySync();
+
     const [albumItems, playlistItems, artistItems, subscribedArtistItems, songItems, recentItems] = await Promise.all([
-      this.loadLibrarySection(client, "FEmusic_liked_albums", libraryLanding, "Albums", ["album", "endpoint"]),
-      this.loadLibrarySection(client, "FEmusic_liked_playlists", libraryLanding, "Playlists", ["playlist", "podcast_show", "endpoint"]),
+      syncLibrary
+        ? this.loadLibrarySection(client, "FEmusic_liked_albums", libraryLanding, "Albums", ["album", "endpoint"])
+        : Promise.resolve([]),
+      syncLibrary
+        ? this.loadLibrarySection(client, "FEmusic_liked_playlists", libraryLanding, "Playlists", ["playlist", "podcast_show", "endpoint"])
+        : Promise.resolve([]),
       /*
        * Artists are derivable from albums and liked songs, but only this section carries their
        * photos — an artist reference on a track is a name and a channel id, nothing else.
        * Rows here are typed `library_artist`, not `artist`: same artist, different page type.
        */
-      this.loadLibrarySection(client, "FEmusic_library_corpus_track_artists", libraryLanding, "Artists", ["artist", "library_artist", "endpoint"]),
-      this.loadLibrarySection(client, "FEmusic_subscriptions", libraryLanding, "Subscriptions", ["artist", "library_artist", "endpoint"]).catch(() => []),
+      syncLibrary
+        ? this.loadLibrarySection(client, "FEmusic_library_corpus_track_artists", libraryLanding, "Artists", ["artist", "library_artist", "endpoint"])
+        : Promise.resolve([]),
+      syncLibrary
+        ? this.loadLibrarySection(client, "FEmusic_subscriptions", libraryLanding, "Subscriptions", ["artist", "library_artist", "endpoint"]).catch(() => [])
+        : Promise.resolve([]),
       // The library's own Songs section. It overlaps Liked Songs but is not the same list —
       // anything saved from an album lives here and in no playlist.
-      this.loadLibrarySection(client, "FEmusic_liked_videos", libraryLanding, "Songs", ["song", "video", "endpoint"]),
+      syncLibrary
+        ? this.loadLibrarySection(client, "FEmusic_liked_videos", libraryLanding, "Songs", ["song", "video", "endpoint"])
+        : Promise.resolve([]),
       // ponytail: history is unbounded and only feeds a "recently played" strip — a few pages is
       // already more than the UI shows. Raise if a full history view ever needs it.
-      this.collectAllMusicItems(client, historyResponse, new Set(["song", "video", "endpoint"]), "history", 3),
+      syncHistory
+        ? this.collectAllMusicItems(client, historyResponse, new Set(["song", "video", "endpoint"]), "history", 3)
+        : Promise.resolve([]),
     ]);
 
     const parsedAlbums = this.uniqueById(albumItems.map((item) => this.toAlbum(item)).filter((item): item is Album => Boolean(item)));
@@ -4019,29 +4044,47 @@ export class YouTubeMusicDataSource extends DataSource {
         .filter((item): item is Artist => Boolean(item)),
     );
     const [albums, playlists, likedSongsResult] = await Promise.all([
-      this.enrichMissingAlbumArtwork(client, parsedAlbums),
-      this.getCreatedPlaylists(client, playlistItems),
-      this.getLikedSongs(client),
+      syncLibrary ? this.enrichMissingAlbumArtwork(client, parsedAlbums) : Promise.resolve([]),
+      syncLibrary ? this.getCreatedPlaylists(client, playlistItems) : Promise.resolve([]),
+      syncLikes
+        ? this.getLikedSongs(client)
+        : Promise.resolve({
+            tracks: [] as Track[],
+            playlist: {
+              id: LIKED_SONGS_PLAYLIST_ID,
+              title: "Liked Songs",
+              owner: "",
+              kind: "liked-songs" as const,
+            },
+          }),
     ]);
-    const recentlyPlayed = this.uniqueById(recentItems.map((item) => this.toTrack(item)).filter((item): item is Track => Boolean(item)));
+    const recentlyPlayed = syncHistory
+      ? this.uniqueById(recentItems.map((item) => this.toTrack(item)).filter((item): item is Track => Boolean(item)))
+      : [];
     const likedSongIds = new Set(likedSongsResult.tracks.map((track) => track.id));
-    const librarySongs = this.uniqueById(
-      songItems.map((item) => this.toTrack(item)).filter((item): item is Track => Boolean(item)),
-    ).filter((track) => !likedSongIds.has(track.id));
+    const librarySongs = syncLibrary
+      ? this.uniqueById(
+          songItems.map((item) => this.toTrack(item)).filter((item): item is Track => Boolean(item)),
+        ).filter((track) => !likedSongIds.has(track.id))
+      : [];
     /*
      * Every artist the library page can show, from the same three lists it builds its Artists
      * tab out of. Leaving songs out of this left the artists you only have liked tracks by
      * with no photo at all — nothing else in the sync ever looks them up.
      */
-    const artists = await this.completeLibraryArtists(sectionArtists, [
-      ...albums.flatMap((album) => album.artists ?? []),
-      ...likedSongsResult.tracks.flatMap((track) => track.artists ?? []),
-      ...librarySongs.flatMap((track) => track.artists ?? []),
-    ]);
+    const artists = syncLibrary
+      ? await this.completeLibraryArtists(sectionArtists, [
+          ...albums.flatMap((album) => album.artists ?? []),
+          ...likedSongsResult.tracks.flatMap((track) => track.artists ?? []),
+          ...librarySongs.flatMap((track) => track.artists ?? []),
+        ])
+      : [];
     const historyMessages = this.getResponseMessages(historyResponse);
-    await this.cachePlaylistTracks(LIKED_SONGS_PLAYLIST_ID, likedSongsResult.tracks);
+    if (syncLikes) {
+      await this.cachePlaylistTracks(LIKED_SONGS_PLAYLIST_ID, likedSongsResult.tracks);
+    }
 
-    if (libraryMessages.length > 0 && albums.length === 0) {
+    if (syncLibrary && libraryMessages.length > 0 && albums.length === 0) {
       throw new YouTubeMusicAuthError(
         authFailureMessage ?? `YouTube Music returned an account message: ${libraryMessages.join(" ")}`,
       );
@@ -4633,18 +4676,54 @@ export class YouTubeMusicDataSource extends DataSource {
 
     if (artistId.startsWith("spotify:")) {
       const spId = artistId.replace(/^spotify:(?:artist:)?/, "");
-      try {
-        const overview = await SpotifyService.getArtistOverview(`spotify:artist:${spId}`).catch(() => null);
-        const artistName = overview?.name;
-        if (artistName) {
-          const searchRes = await client.music.search(artistName, { type: "artist" }).catch(() => null);
-          const ytArtist = searchRes?.artists?.contents?.[0] as any;
-          const browseId = ytArtist?.id || this.findBrowseId(ytArtist?.endpoint);
-          if (browseId && browseId.startsWith("UC")) {
-            return this.fetchArtistFresh(browseId);
-          }
-        }
-      } catch {}
+      const spUri = `spotify:artist:${spId}`;
+      const [overview, discography] = await Promise.all([
+        SpotifyService.getArtistOverview(spUri).catch(() => null),
+        SpotifyService.getArtistDiscography(spUri).catch(() => []),
+      ]);
+      if (overview) {
+        const popularSongs: Track[] = overview.topTracks.map((st) => {
+          const durationSec = st.durationMs > 0 ? Math.round(st.durationMs / 1000) : undefined;
+          return {
+            id: `spotify:${st.id}`,
+            source: "spotify" as const,
+            title: st.name,
+            artist: st.artists.join(", ") || overview.name,
+            artists: st.artists.map((name) => ({ id: "", name })),
+            artworkUrl: st.coverUrl,
+            durationSec,
+            isExplicit: st.isExplicit,
+            viewCount: Number(st.playcount.replace(/[^0-9]/g, "")) || undefined,
+          };
+        });
+        const releases: Album[] = discography.map((rel) => ({
+          id: `spotify:album:${rel.id}`,
+          title: rel.name,
+          artist: overview.name,
+          artworkUrl: rel.coverUrl,
+          releaseType: rel.type,
+          releaseDate: rel.date,
+          year: rel.year ? String(rel.year) : undefined,
+        }));
+        return {
+          artist: {
+            id: spUri,
+            name: overview.name,
+            artworkUrl: overview.avatarUrl,
+            bannerUrl: overview.headerUrl,
+            followersCount: overview.followers,
+            verified: overview.verified,
+            bio: overview.cleanBio,
+          },
+          popularSongs,
+          allSongs: popularSongs,
+          releases,
+          playlists: [],
+          appearsOn: [],
+          fansAlsoLike: [],
+          discoveredOn: [],
+        };
+      }
     }
 
     let artistPage: any;
@@ -5834,6 +5913,9 @@ export class YouTubeMusicDataSource extends DataSource {
   async getTrack(id: string): Promise<Track> {
     const trackId = id;
     if (!trackId) throw new Error("A track id is required.");
+    if (isSoundCloudId(trackId)) {
+      return SoundCloudService.getTrack(trackId);
+    }
     const cacheKey = `youtube-music:track:v1:${trackId}`;
     const cached = await getCachedJson<Track>(cacheKey);
 
@@ -5876,9 +5958,10 @@ export class YouTubeMusicDataSource extends DataSource {
 
   async getLyrics(track: Track): Promise<Lyrics> {
     /*
-     * v8: lyrics synced to official topic studio releases instead of music video dialogue/skit cuts.
+     * v10: fixed sub-60s bare decimal TTML timestamps (e.g. "1.076") + preserved all
+     * fetched provider alternatives for live source switching.
      */
-    const cacheKey = `lyrics:synced:v8:${getPreferredLyricsSourceId()}:${track.id}`;
+    const cacheKey = `lyrics:synced:v10:${getPreferredLyricsSourceId()}:${track.id}`;
     const cached = await getCachedJson<Lyrics>(cacheKey);
     if (cached?.timing === "synced" && cached.lines.length > 0) return cached;
 
@@ -5930,6 +6013,7 @@ export class YouTubeMusicDataSource extends DataSource {
 
     const preferredId = getPreferredLyricsSourceId();
     const attempts: LyricsSourceAttempt[] = [];
+    const hitPool: Array<{ source: LyricsSource; lyrics: Lyrics }> = [];
     let winner: { source: LyricsSource; lyrics: Lyrics | null } | undefined;
 
     for (const sources of planLyricsWaves(preferredId)) {
@@ -5946,7 +6030,12 @@ export class YouTubeMusicDataSource extends DataSource {
           return this.runLyricsSource(source, track.id, runners[source.id]);
         }),
       );
-      for (const result of results) attempts.push(result.attempt);
+      for (const result of results) {
+        attempts.push(result.attempt);
+        if (result.lyrics && result.lyrics.lines.length > 0) {
+          hitPool.push({ source: result.source, lyrics: result.lyrics });
+        }
+      }
 
       winner = pickBestLyrics(results, preferredId);
       if (winner) break;
@@ -5962,6 +6051,29 @@ export class YouTubeMusicDataSource extends DataSource {
     const orderedAttempts = sortAttempts(attempts, preferredId);
 
     if (!winner?.lyrics) {
+      // Final public fallback: Genius community lyrics (unsynced) when synced providers miss.
+      try {
+        const geniusLines = await GeniusService.fetchLyricsLines(track.title, track.artist);
+        if (geniusLines && geniusLines.length > 0) {
+          return {
+            lines: geniusLines.map((text) => ({ text })),
+            timing: "none",
+            sourceId: "genius",
+            sourceLabel: "Genius",
+            attempts: [
+              ...orderedAttempts,
+              {
+                id: "genius",
+                label: "Genius",
+                status: "hit",
+                durationMs: 0,
+                detail: `${geniusLines.length} lines (unsynced)`,
+              },
+            ],
+          };
+        }
+      } catch {}
+
       logInternalWarn("YouTubeMusicDataSource.getLyrics exhausted every source", {
         trackId: track.id,
         attempts: orderedAttempts.map((attempt) => `${attempt.id}:${attempt.status}`).join(","),
@@ -5970,11 +6082,63 @@ export class YouTubeMusicDataSource extends DataSource {
     }
 
     const alignedLyrics = this.alignLyricsToTopicRelease(track, winner.lyrics);
+    const hasWordTimings = alignedLyrics.isWordSynced ?? alignedLyrics.lines.some((line) => Boolean(line.words?.length));
+
+    const classifySyncLevel = (candidate: Lyrics): LyricsSyncLevel => {
+      if (candidate.timing !== "synced") return "plain";
+      let hasWords = false;
+      let hasSyllables = false;
+      for (const line of candidate.lines) {
+        const w = line.words ?? [];
+        const timed = w.filter((item) => item.endTimeSec > item.startTimeSec && item.text.trim().length > 0);
+        if (timed.length >= 2) {
+          hasWords = true;
+          for (let i = 1; i < w.length; i++) {
+            const prev = w[i - 1]!;
+            const next = w[i]!;
+            if (prev.text.trim() && next.text.trim() && !/\s$/.test(prev.text) && !/^\s/.test(next.text)) {
+              hasSyllables = true;
+              break;
+            }
+          }
+        }
+        if (hasSyllables) break;
+      }
+      if (hasSyllables) return "syllable";
+      if (hasWords || candidate.isWordSynced) return "word";
+      return "line";
+    };
+
+    const sortedHits = [
+      { source: winner.source, lyrics: alignedLyrics },
+      ...hitPool.filter((item) => item.source.id !== winner!.source.id),
+    ];
+    const alternatives: LyricsAlternative[] = [];
+    const seenAltIds = new Set<string>();
+    for (const hit of sortedHits) {
+      if (seenAltIds.has(hit.source.id) || hit.lyrics.lines.length === 0) continue;
+      seenAltIds.add(hit.source.id);
+      const aligned = hit.source.id === winner.source.id
+        ? alignedLyrics
+        : this.alignLyricsToTopicRelease(track, hit.lyrics);
+      const wordSynced = aligned.isWordSynced ?? aligned.lines.some((line) => Boolean(line.words?.length));
+      alternatives.push({
+        sourceId: hit.source.id,
+        sourceLabel: aligned.sourceLabel || hit.source.label,
+        syncLevel: classifySyncLevel({ ...aligned, isWordSynced: wordSynced }),
+        lines: aligned.lines,
+        timing: aligned.timing,
+        isWordSynced: wordSynced,
+        autoIntroOffsetSec: aligned.autoIntroOffsetSec,
+      });
+    }
 
     return {
       ...alignedLyrics,
+      isWordSynced: hasWordTimings,
       sourceId: winner.source.id,
       sourceLabel: alignedLyrics.sourceLabel || winner.source.label,
+      alternatives: alternatives.length > 0 ? alternatives : undefined,
       attempts: orderedAttempts,
     };
   }
@@ -6170,14 +6334,17 @@ export class YouTubeMusicDataSource extends DataSource {
         });
         if (!response.ok) continue;
 
+        const embedded = this.extractEmbeddedArtistAndTitle(track.title);
         const expectedArtists = [
           track.artist,
           ...(track.artists?.map((a) => a.name) ?? []),
+          ...(embedded ? [embedded.artist] : []),
         ].filter(Boolean);
+        const titleCandidates = [track.title, ...(embedded ? [embedded.title] : [])];
 
         const matches = await response.json() as LrcLibTrack[];
         const filteredMatches = matches.filter((match) =>
-          isLyricsTitleMatch(track.title, match.trackName) &&
+          titleCandidates.some((t) => isLyricsTitleMatch(t, match.trackName)) &&
           isLyricsArtistMatch(expectedArtists, match.artistName)
         );
         const withDelta = filteredMatches
@@ -6232,6 +6399,43 @@ export class YouTubeMusicDataSource extends DataSource {
       }
     }
 
+    // Fallback for unreleased/leaked uploads where the uploader channel isn't the real artist
+    const embedded = this.extractEmbeddedArtistAndTitle(track.title);
+    const fallbackTitle = embedded?.title || this.cleanLyricsLookupText(track.title);
+    if (fallbackTitle) {
+      try {
+        const searchQ = embedded ? `${embedded.artist} ${embedded.title}` : fallbackTitle;
+        const response = await tauriFetch(
+          `https://lrclib.net/api/search?q=${encodeURIComponent(searchQ)}`,
+          { headers: this.getLyricsRequestHeaders(), timeoutMs: 4_500 },
+        );
+        if (response.ok) {
+          const matches = (await response.json()) as LrcLibTrack[];
+          const titleMatches = matches
+            .filter((m) => isLyricsTitleMatch(fallbackTitle, m.trackName))
+            .map((m) => ({ match: m, durationDelta: this.getLyricsDurationDelta(track, m.duration) }))
+            .filter(({ durationDelta }) => !durationSec || durationDelta <= 6)
+            .sort((a, b) => a.durationDelta - b.durationDelta);
+
+          const synced = titleMatches.filter(({ match }) => Boolean(match.syncedLyrics));
+          for (const candidate of synced) {
+            const result = this.toLrcLibLyrics(track, candidate.match, "LRCLIB", 21);
+            if (result) return result;
+          }
+          const plain = titleMatches.filter(({ match }) => Boolean(match.plainLyrics) && !match.syncedLyrics);
+          for (const candidate of plain) {
+            const result = this.toLrcLibPlainLyrics(track, candidate.match, "LRCLIB (unsynced)", 26);
+            if (result) return result;
+          }
+        }
+      } catch (error) {
+        logInternalWarn("YouTubeMusicDataSource.getLyrics LRCLIB unreleased fallback failed", {
+          trackId: track.id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+
     return null;
   }
 
@@ -6258,14 +6462,17 @@ export class YouTubeMusicDataSource extends DataSource {
         if (body.ttml) {
           const lines = this.parseTtmlLyrics(body.ttml);
           if (lines.length > 0) {
+            const isWordSynced = lines.some((line) => Boolean(line.words?.length));
             logInternalInfo("YouTubeMusicDataSource.getLyrics BetterLyrics success", {
               trackId: track.id,
               lineCount: lines.length,
+              isWordSynced,
               autoIntroOffsetSec,
             });
             return {
               lines,
               timing: "synced",
+              isWordSynced,
               sourceLabel: "BetterLyrics",
               autoIntroOffsetSec,
             };
@@ -6278,6 +6485,7 @@ export class YouTubeMusicDataSource extends DataSource {
             return {
               lines,
               timing: "synced",
+              isWordSynced: lines.some((line) => Boolean(line.words?.length)),
               sourceLabel: "BetterLyrics",
               autoIntroOffsetSec,
             };
@@ -6340,7 +6548,7 @@ export class YouTubeMusicDataSource extends DataSource {
         const bestSong = matchingSongs[0];
         if (!bestSong?.id) continue;
 
-        const lyricUrl = `https://music.163.com/api/song/lyric?id=${bestSong.id}&lv=1`;
+        const lyricUrl = `https://music.163.com/api/song/lyric?id=${bestSong.id}&lv=1&yv=1&tv=1`;
         const lyricResponse = await tauriFetch(lyricUrl, {
           headers: {
             cookie: defaultCookie,
@@ -6354,13 +6562,16 @@ export class YouTubeMusicDataSource extends DataSource {
 
         const lyricData = (await lyricResponse.json()) as {
           lrc?: { lyric?: string };
+          yrc?: { lyric?: string };
         };
+        const rawYrc = lyricData.yrc?.lyric;
         const rawLrc = lyricData.lrc?.lyric;
-        if (!rawLrc) continue;
 
-        const lines = this.parseSyncedLyrics(rawLrc);
+        const yrcLines = rawYrc ? this.parseNetEaseYrcLyrics(rawYrc) : [];
+        const lines = yrcLines.length > 0 ? yrcLines : (rawLrc ? this.parseSyncedLyrics(rawLrc) : []);
         if (lines.length === 0) continue;
 
+        const isWordSynced = lines.some((line) => Boolean(line.words?.length));
         const providerDuration = bestSong.dt ? Math.round(bestSong.dt / 1000) : undefined;
         const firstLineStartSec = lines[0]?.startTimeSec;
         const autoIntroOffsetSec = this.calculateAutoIntroOffsetSec(track, providerDuration, firstLineStartSec);
@@ -6369,12 +6580,14 @@ export class YouTubeMusicDataSource extends DataSource {
           trackId: track.id,
           songId: bestSong.id,
           lineCount: lines.length,
+          isWordSynced,
           autoIntroOffsetSec,
         });
 
         return {
           lines,
           timing: "synced",
+          isWordSynced,
           sourceLabel: "NetEase Cloud Music",
           autoIntroOffsetSec,
         };
@@ -6412,6 +6625,11 @@ export class YouTubeMusicDataSource extends DataSource {
           endTimeSec: typeof line.endTimeSec === "number"
             ? Math.max(0, Number((line.endTimeSec - shiftSec).toFixed(2)))
             : undefined,
+          words: line.words?.map((w) => ({
+            ...w,
+            startTimeSec: Math.max(0, Number((w.startTimeSec - shiftSec).toFixed(3))),
+            endTimeSec: Math.max(0, Number((w.endTimeSec - shiftSec).toFixed(3))),
+          })),
         };
       });
 
@@ -6586,8 +6804,20 @@ export class YouTubeMusicDataSource extends DataSource {
     return Math.abs(providerDuration - durationSec);
   }
 
+  private extractEmbeddedArtistAndTitle(rawTitle: string): { artist: string; title: string } | null {
+    const cleaned = this.cleanLyricsLookupText(rawTitle);
+    const match = cleaned.match(/^(.+?)\s+[-–—]\s+(.+)$/);
+    if (!match) return null;
+    const artist = match[1].trim();
+    const title = match[2].trim();
+    if (!artist || !title || artist.length > 60) return null;
+    return { artist, title };
+  }
+
   private getLyricsQueries(track: Track): Array<{ title: string; artist: string; album?: string }> {
+    const embedded = this.extractEmbeddedArtistAndTitle(track.title);
     const rawArtists = [
+      ...(embedded ? [embedded.artist] : []),
       track.artist,
       ...(track.artists?.map((artist) => artist.name) ?? []),
     ];
@@ -6601,8 +6831,9 @@ export class YouTubeMusicDataSource extends DataSource {
 
     const cleanTitle = this.cleanLyricsLookupText(track.title);
     const titles = [
-      track.title,
+      ...(embedded ? [embedded.title] : []),
       cleanTitle,
+      track.title,
       track.title.replace(/\s*\([^)]*\)\s*/g, " ").trim(),
       track.title.replace(/\s*\[[^\]]*\]\s*/g, " ").trim(),
     ].filter(Boolean);
@@ -6643,9 +6874,96 @@ export class YouTubeMusicDataSource extends DataSource {
       .trim();
   }
 
+  private parseNetEaseYrcLyrics(yrc: string): Lyrics["lines"] {
+    const lines: Lyrics["lines"] = [];
+    const lineHeaderRe = /^\[(\d+),(\d+)\](.*)$/;
+    const wordTokenRe = /\((\d+),(\d+),\d+\)([^()]*)/g;
+
+    for (const rawLine of yrc.split(/\r?\n/)) {
+      const trimmed = rawLine.trim();
+      if (!trimmed || trimmed.startsWith("{")) continue;
+      const match = lineHeaderRe.exec(trimmed);
+      if (!match) continue;
+
+      const lineStartSec = Number(match[1]) / 1000;
+      const lineDurSec = Number(match[2]) / 1000;
+      const lineEndSec = lineStartSec + Math.max(0.2, lineDurSec);
+      const body = match[3] ?? "";
+
+      const words: LyricWord[] = [];
+      let combinedText = "";
+      let wordMatch: RegExpExecArray | null;
+      wordTokenRe.lastIndex = 0;
+
+      while ((wordMatch = wordTokenRe.exec(body)) !== null) {
+        const wStart = Number(wordMatch[1]) / 1000;
+        const wDur = Math.max(0.05, Number(wordMatch[2]) / 1000);
+        const wText = wordMatch[3] ?? "";
+        if (!wText) continue;
+        combinedText += wText;
+        words.push({
+          text: unmaskProfanity(wText),
+          startTimeSec: wStart,
+          endTimeSec: wStart + wDur,
+        });
+      }
+
+      const cleanText = unmaskProfanity(stripSectionHeaderPrefix(combinedText.trim()));
+      if (!cleanText || isSectionHeaderLine(cleanText)) continue;
+      if (/^(?:作\s*词|作\s*曲|词\s*曲|编\s*曲|制\s*作|Written\s+by|Composed\s+by|Produced\s+by)/i.test(cleanText)) {
+        continue;
+      }
+
+      lines.push({
+        text: cleanText,
+        startTimeSec: lineStartSec,
+        endTimeSec: lineEndSec,
+        words: words.length > 0 ? words : undefined,
+      });
+    }
+
+    lines.sort((a, b) => (a.startTimeSec ?? 0) - (b.startTimeSec ?? 0));
+    return lines;
+  }
+
+  private parseEnhancedWordTokens(rawBody: string, lrcOffsetSec: number): LyricWord[] | undefined {
+    const wordTagRe = /<(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?>([^<]*)/g;
+    const matches = [...rawBody.matchAll(wordTagRe)];
+    if (matches.length === 0) return undefined;
+
+    const words: LyricWord[] = [];
+    for (let i = 0; i < matches.length; i++) {
+      const m = matches[i]!;
+      const minutes = Number(m[1]);
+      const seconds = Number(m[2]);
+      const fraction = m[3] ?? "0";
+      const startTimeSec = Math.max(
+        0,
+        minutes * 60 + seconds + Number(fraction.padEnd(3, "0").slice(0, 3)) / 1000 + lrcOffsetSec,
+      );
+      const next = matches[i + 1];
+      let endTimeSec = startTimeSec + 0.45;
+      if (next) {
+        const nMin = Number(next[1]);
+        const nSec = Number(next[2]);
+        const nFrac = next[3] ?? "0";
+        endTimeSec = Math.max(
+          startTimeSec + 0.05,
+          nMin * 60 + nSec + Number(nFrac.padEnd(3, "0").slice(0, 3)) / 1000 + lrcOffsetSec,
+        );
+      }
+      const text = unmaskProfanity(m[4] ?? "");
+      if (text) {
+        words.push({ text, startTimeSec, endTimeSec });
+      }
+    }
+    return words.length > 0 ? words : undefined;
+  }
+
   private parseSyncedLyrics(lrc: string): Lyrics["lines"] {
     const lines: Lyrics["lines"] = [];
     const timestampPattern = /\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
+    const inlineWordTagPattern = /<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>/g;
 
     let lrcOffsetSec = 0;
     const offsetMatch = lrc.match(/\[offset:\s*([+-]?\d+)\s*\]/i);
@@ -6661,7 +6979,8 @@ export class YouTubeMusicDataSource extends DataSource {
       if (!trimmed) continue;
       if (/^\[(ti|ar|al|by|offset|re|ve|length|creator):/i.test(trimmed)) continue;
 
-      const rawText = rawLine.replace(timestampPattern, "").trim();
+      const bodyWithoutLineTags = rawLine.replace(timestampPattern, "").trim();
+      const rawText = bodyWithoutLineTags.replace(inlineWordTagPattern, "").replace(/\s{2,}/g, " ").trim();
       if (!rawText) continue;
 
       // Filter out non-vocal metadata and contributor credits commonly embedded in NetEase / QQ / LRC headers
@@ -6678,24 +6997,37 @@ export class YouTubeMusicDataSource extends DataSource {
       const text = unmaskProfanity(cleanText);
       if (!text) continue;
 
+      const enhancedWords = this.parseEnhancedWordTokens(bodyWithoutLineTags, lrcOffsetSec);
       const timestamps = [...rawLine.matchAll(timestampPattern)];
       for (const timestamp of timestamps) {
         const minutes = Number(timestamp[1]);
         const seconds = Number(timestamp[2]);
         const fraction = timestamp[3] ?? "0";
         const fractionSec = Number(fraction.padEnd(3, "0").slice(0, 3)) / 1000;
+        const lineStartSec = Math.max(0, minutes * 60 + seconds + fractionSec + lrcOffsetSec);
         lines.push({
           text,
-          startTimeSec: Math.max(0, minutes * 60 + seconds + fractionSec + lrcOffsetSec),
+          startTimeSec: lineStartSec,
+          words: timestamps.length === 1 ? enhancedWords : undefined,
         });
       }
     }
 
     lines.sort((left, right) => (left.startTimeSec ?? 0) - (right.startTimeSec ?? 0));
-    return lines.map((line, index) => ({
-      ...line,
-      endTimeSec: lines[index + 1]?.startTimeSec,
-    }));
+    return lines.map((line, index) => {
+      const nextStart = lines[index + 1]?.startTimeSec;
+      const fixedWords = line.words?.map((w, wIdx) => {
+        if (wIdx === line.words!.length - 1 && nextStart && nextStart > w.startTimeSec) {
+          return { ...w, endTimeSec: Math.min(w.endTimeSec, nextStart) };
+        }
+        return w;
+      });
+      return {
+        ...line,
+        endTimeSec: nextStart,
+        words: fixedWords,
+      };
+    });
   }
 
   private parseTtmlLyrics(ttml: string): Lyrics["lines"] {
@@ -6708,7 +7040,54 @@ export class YouTubeMusicDataSource extends DataSource {
       if (startTimeSec === undefined) return [];
 
       const endTimeSec = this.parseTtmlTime(node.getAttribute("end"));
-      const rawText = (node.textContent ?? "")
+
+      const words: LyricWord[] = [];
+      let textParts: string[] = [];
+
+      const visitChildren = (parent: Element, parentIsAdlib: boolean) => {
+        for (const child of [...parent.childNodes]) {
+          if (child.nodeType === 3) {
+            const val = child.nodeValue ?? "";
+            if (val && /\s/.test(val) && words.length > 0 && !/\s$/.test(words[words.length - 1]!.text)) {
+              words[words.length - 1]!.text += " ";
+            }
+            if (val.trim()) textParts.push(val);
+            continue;
+          }
+          if (child.nodeType !== 1) continue;
+          const el = child as Element;
+          const tagName = el.localName?.toLowerCase();
+          if (tagName === "span") {
+            const roleAttr = el.getAttribute("ttm:role") ?? el.getAttribute("role") ?? "";
+            const isAdlib = parentIsAdlib || roleAttr === "x-bg";
+            const wBegin = this.parseTtmlTime(el.getAttribute("begin") ?? el.getAttribute("start"));
+            const wEnd = this.parseTtmlTime(el.getAttribute("end"));
+            const nestedSpans = el.getElementsByTagName("span");
+
+            if (nestedSpans.length > 0 && wBegin === undefined) {
+              visitChildren(el, isAdlib);
+              continue;
+            }
+
+            const spanText = (el.textContent ?? "").replace(/\s+/g, " ");
+            if (spanText) {
+              textParts.push(spanText);
+              if (wBegin !== undefined) {
+                words.push({
+                  text: unmaskProfanity(spanText),
+                  startTimeSec: wBegin,
+                  endTimeSec: wEnd !== undefined && wEnd > wBegin ? wEnd : wBegin + 0.35,
+                  isAdlib: isAdlib || undefined,
+                });
+              }
+            }
+          }
+        }
+      };
+
+      visitChildren(node, false);
+
+      const rawText = (textParts.length > 0 ? textParts.join("") : (node.textContent ?? ""))
         .replace(/\s+/g, " ")
         .trim();
       if (!rawText || isSectionHeaderLine(rawText)) return [];
@@ -6721,6 +7100,7 @@ export class YouTubeMusicDataSource extends DataSource {
         text,
         startTimeSec,
         endTimeSec,
+        words: words.length > 0 ? words : undefined,
       }];
     });
 
@@ -6751,14 +7131,22 @@ export class YouTubeMusicDataSource extends DataSource {
       return minutes * 60 + seconds + Number(fraction.padEnd(3, "0").slice(0, 3)) / 1000;
     }
 
-    const offsetTime = value.match(/^([\d.]+)(h|m|s|ms)$/);
+    const offsetTime = value.trim().match(/^([\d.]+)(h|m|s|ms)$/i);
     if (offsetTime) {
       const amount = Number(offsetTime[1]);
       if (!Number.isFinite(amount)) return undefined;
-      if (offsetTime[2] === "h") return amount * 3600;
-      if (offsetTime[2] === "m") return amount * 60;
-      if (offsetTime[2] === "s") return amount;
+      const unit = offsetTime[2]!.toLowerCase();
+      if (unit === "h") return amount * 3600;
+      if (unit === "m") return amount * 60;
+      if (unit === "s") return amount;
       return amount / 1000;
+    }
+
+    // Apple Music / BetterLyrics TTML encodes sub-60s times as bare decimal seconds (e.g. "1.076").
+    const bareSeconds = value.trim().match(/^(\d+(?:\.\d+)?)$/);
+    if (bareSeconds) {
+      const sec = Number(bareSeconds[1]);
+      return Number.isFinite(sec) ? sec : undefined;
     }
 
     return undefined;
@@ -6782,55 +7170,11 @@ export class YouTubeMusicDataSource extends DataSource {
     logInternalInfo("YouTubeMusicDataSource.getTrack start", { trackId });
     const yt = await this.getMusicClient();
 
-    // Use music.getInfo to get TrackInfo which includes tabs for audio/video versions
+    // Keep the exact requested trackId so YouTube videos and ContentID-claimed uploads
+    // play their own audio rather than getting redirected to another track.
     const trackInfo = await yt.music.getInfo(trackId);
-    const basic = trackInfo.basic_info;
-
-    // Check if this is a music video (category === "Music")
-    // If so, try to find the audio-only version via tabs
-    let trackIdToUse = basic?.id ?? trackId;
-    let trackBasic = basic;
-
-    if (basic?.category === "Music" && trackInfo.tabs) {
-      logInternalInfo("YouTubeMusicDataSource: Detected music video, looking for audio version", {
-        trackId,
-        title: basic?.title,
-      });
-
-      // Look for a "Song" or audio tab (not "Video")
-      for (const tab of trackInfo.tabs) {
-        const tabTitle = tab.title?.toLowerCase() ?? "";
-        const pageType = tab.endpoint?.payload?.browseEndpointContextSupportedConfigs?.browseEndpointContextMusicConfig?.pageType ?? "";
-
-        // Skip video tabs, look for audio/song tabs
-        if (tabTitle.includes("video") || pageType.includes("VIDEO")) {
-          continue;
-        }
-
-        // Found a potential audio tab - try to get its track info
-        try {
-          const audioTrackInfo = await tab.endpoint.call(trackInfo["actions"], { client: "YTMUSIC", parse: true });
-          const audioTrackInfoParsed = new YTMusic.TrackInfo(
-            [audioTrackInfo, null] as any,
-            trackInfo["actions"],
-            trackInfo["cpn"],
-          );
-
-          if (audioTrackInfoParsed.basic_info?.category !== "Music") {
-            trackIdToUse = audioTrackInfoParsed.basic_info?.id ?? trackId;
-            trackBasic = audioTrackInfoParsed.basic_info;
-            logInternalInfo("YouTubeMusicDataSource: Found audio version", {
-              originalId: trackId,
-              audioId: trackIdToUse,
-              title: trackBasic?.title,
-            });
-            break;
-          }
-        } catch (e) {
-          logInternalWarn("YouTubeMusicDataSource: Failed to fetch audio tab", { error: e });
-        }
-      }
-    }
+    const trackBasic = trackInfo.basic_info;
+    const trackIdToUse = trackId;
 
     const artwork = selectArtworkUrl(collectArtworkCandidates(trackBasic?.thumbnail));
     const rawUploadDate = (trackBasic as any)?.upload_date ?? (trackBasic as any)?.publish_date;
@@ -6881,7 +7225,7 @@ export class YouTubeMusicDataSource extends DataSource {
       return { artists: [], tracks: [], albums: [], playlists: [] };
     }
     const cacheId = normalizedQuery.toLocaleLowerCase();
-    const cacheKey = `youtube-music:mixed-search:v8:${cacheId}`;
+    const cacheKey = `youtube-music:mixed-search:v11:${cacheId}`;
     const cached = await getCachedJson<SearchResults>(cacheKey);
     if (cached && this.hasSearchResults(cached)) {
       if (cached.artists) {
@@ -6921,14 +7265,21 @@ export class YouTubeMusicDataSource extends DataSource {
   }
 
   private async fetchMixedSearchFresh(query: string): Promise<SearchResults> {
-    const client = await this.getMusicClient();
-    const [response, artistResponse, channelResponse, spotifyArtists, songResponse] = await Promise.all([
+    try {
+      const client = await this.getMusicClient();
+    const emptySpotifyCatalog: SpotifyCatalogSearchResult = { tracks: [], artists: [], albums: [], playlists: [] };
+    const [response, artistResponse, channelResponse, spotifyCatalog, songResponse, videoResponse, albumResponse, playlistResponse, scHits] = await Promise.all([
       client.music.search(query),
       client.music.search(query, { type: "artist" }).catch(() => null),
       this.getWebClient().then((web) => web.search(query, { type: "channel" })).catch(() => null),
-      SpotifyService.searchArtists(query, 3).catch(() => []),
+      SpotifyService.searchCatalog(query, 12).catch(() => emptySpotifyCatalog),
       client.music.search(query, { type: "song" }).catch(() => null),
+      client.music.search(query, { type: "video" }).catch(() => null),
+      client.music.search(query, { type: "album" }).catch(() => null),
+      client.music.search(query, { type: "playlist" }).catch(() => null),
+      SoundCloudService.searchTracks(query, 20, AbortSignal.timeout(2500)).catch(() => []),
     ]);
+    const spotifyArtists = spotifyCatalog.artists.slice(0, 5);
     const fromShelf = <T>(
       shelf: { contents?: unknown[] } | undefined,
       mapper: (item: MusicItem) => T | null,
@@ -7017,10 +7368,18 @@ export class YouTubeMusicDataSource extends DataSource {
     const shelfVideos = fromShelf((response as any).videos, (item) => this.toTrack(item));
     const shelfAlbums = fromShelf(response.albums, (item) => this.toAlbum(item));
     const shelfPlaylists = fromShelf(response.playlists, (item) => this.toPlaylist(item));
+    const directShelfPlaylists = fromShelf(playlistResponse?.playlists, (item) => this.toPlaylist(item));
+    const playlistFallbackItems = playlistResponse
+      ? this.collectMusicItems(playlistResponse.page, new Set(["playlist", "podcast_show"]))
+      : [];
     const playlists = [
       ...shelfPlaylists,
+      ...directShelfPlaylists,
       ...fallbackItems
         .filter((item) => item.item_type === "playlist" || item.item_type === "podcast_show" || (typeof item.id === "string" && item.id.startsWith("MPSP")))
+        .map((item) => this.toPlaylist(item))
+        .filter((item): item is Playlist => Boolean(item)),
+      ...playlistFallbackItems
         .map((item) => this.toPlaylist(item))
         .filter((item): item is Playlist => Boolean(item)),
     ]
@@ -7041,38 +7400,56 @@ export class YouTubeMusicDataSource extends DataSource {
       .map((item) => this.toTrack(item))
       .filter((item): item is Track => Boolean(item));
 
-    // Gather official song keys to drop duplicate music videos
+    const videoDirectItems = videoResponse
+      ? this.collectMusicItems(videoResponse.page, new Set(["video", "song"]))
+      : [];
+    const videoDirectTracks = videoDirectItems
+      .map((item) => this.toTrack(item))
+      .filter((item): item is Track => Boolean(item));
+
+    // Gather official song keys (title + artist) so duplicate official videos are dropped
+    // without suppressing same-title unreleased uploads or covers from other uploaders.
     const knownSongKeys = new Set<string>();
     for (const t of [...shelfTracks, ...songDirectTracks, ...fallbackItemTracks]) {
       if (!t.isVideo) {
         const cleanT = cleanSongTitle(t.title || "").toLowerCase().trim();
         const cleanA = cleanArtistName(t.artist || "").toLowerCase().trim();
-        if (cleanT) {
-          if (cleanA) knownSongKeys.add(`${cleanT}::${cleanA}`);
-          knownSongKeys.add(cleanT);
+        if (cleanT && cleanA) {
+          knownSongKeys.add(`${cleanT}::${cleanA}`);
         }
       }
     }
 
-    const filteredShelfVideos = shelfVideos.filter((vTrack) => {
-      if (this.isSpecialAudioVersion(vTrack.title || "")) return true;
-      const cleanT = cleanSongTitle(vTrack.title || "").toLowerCase().trim();
-      const cleanA = cleanArtistName(vTrack.artist || "").toLowerCase().trim();
-      if (cleanT && cleanA && knownSongKeys.has(`${cleanT}::${cleanA}`)) return false;
-      if (cleanT && knownSongKeys.has(cleanT)) return false;
-      return true;
-    });
+    const filterUniqueVideos = (videos: Track[]): Track[] =>
+      videos.filter((vTrack) => {
+        if (this.isSpecialAudioVersion(vTrack.title || "")) return true;
+        const cleanT = cleanSongTitle(vTrack.title || "").toLowerCase().trim();
+        const cleanA = cleanArtistName(vTrack.artist || "").toLowerCase().trim();
+        if (cleanT && cleanA && knownSongKeys.has(`${cleanT}::${cleanA}`)) return false;
+        return true;
+      });
+
+    const filteredShelfVideos = filterUniqueVideos(shelfVideos);
+    const filteredDirectVideos = filterUniqueVideos(videoDirectTracks);
 
     let tracks = this.uniqueById([
       ...shelfTracks,
       ...songDirectTracks,
       ...fallbackItemTracks,
       ...filteredShelfVideos,
+      ...filteredDirectVideos,
     ]);
+    const directAlbumItems = albumResponse
+      ? this.collectMusicItems(albumResponse.page, new Set(["album"]))
+      : [];
     const albums = this.uniqueById([
       ...shelfAlbums,
+      ...fromShelf(albumResponse?.albums, (item) => this.toAlbum(item)),
       ...fallbackItems
         .filter((item) => item.item_type === "album")
+        .map((item) => this.toAlbum(item))
+        .filter((item): item is Album => Boolean(item)),
+      ...directAlbumItems
         .map((item) => this.toAlbum(item))
         .filter((item): item is Album => Boolean(item)),
     ]);
@@ -7258,16 +7635,32 @@ export class YouTubeMusicDataSource extends DataSource {
     candidateArtists.sort((a, b) => scoreArtist(b) - scoreArtist(a));
     const artists = candidateArtists;
 
-    const results = {
-      artists,
-      tracks,
-      albums,
-      playlists: this.uniqueById(playlists),
-    };
+    const results = mergeMultiSourceSearch({
+      query,
+      ytResults: {
+        artists,
+        tracks,
+        albums,
+        playlists: this.uniqueById(playlists),
+      },
+      scHits,
+      spotifyCatalog,
+    });
     if (this.hasSearchResults(results)) return results;
 
     const fallbackTracks = await this.fetchSearchTracksFresh(query);
     return { artists: [], tracks: fallbackTracks, albums: [], playlists: [] };
+    } catch (error) {
+      const apiFallback = await searchYouTubeDataApi(query, 12).catch(() => []);
+      if (apiFallback.length > 0) {
+        logInternalWarn("YouTubeMusicDataSource.fetchMixedSearchFresh recovered via YouTube Data API v3", {
+          query,
+          count: apiFallback.length,
+        });
+        return { artists: [], tracks: apiFallback, albums: [], playlists: [] };
+      }
+      throw error;
+    }
   }
 
   private hasSearchResults(results: SearchResults): boolean {
@@ -7281,7 +7674,7 @@ export class YouTubeMusicDataSource extends DataSource {
     const normalizedQuery = query.trim();
     if (!normalizedQuery) return [];
     const cacheId = normalizedQuery.toLowerCase();
-    const cacheKey = `youtube-music:search:v1:${cacheId}`;
+    const cacheKey = `youtube-music:search:v2:${cacheId}`;
     const cached = await getCachedJson<Track[]>(cacheKey);
 
     if (cached) {
@@ -7328,21 +7721,52 @@ export class YouTubeMusicDataSource extends DataSource {
 
     try {
       const client = await this.getMusicClient();
-      const response = await client.music.search(normalizedQuery, { type: "song" });
-      let tracks: Track[] = this.uniqueById(
-        (response.songs?.contents ?? [])
-          .map((item: unknown) => this.toTrack(item as MusicItem))
-          .filter((item): item is Track => Boolean(item)),
-      );
+      const [response, vidResponse, scHits, webVidRes] = await Promise.all([
+        client.music.search(normalizedQuery, { type: "song" }),
+        client.music.search(normalizedQuery, { type: "video" }).catch(() => null),
+        SoundCloudService.searchTracks(normalizedQuery, 10, AbortSignal.timeout(2500)).catch(() => []),
+        this.getWebClient()
+          .then((web) => web.search(normalizedQuery, { type: "video" }))
+          .catch(() => null),
+      ]);
+      const songTracks: Track[] = (response.songs?.contents ?? [])
+        .map((item: unknown) => this.toTrack(item as MusicItem))
+        .filter((item): item is Track => Boolean(item));
+      const videoTracks: Track[] = (((vidResponse as any)?.videos?.contents ?? []) as unknown[])
+        .map((item: unknown) => this.toTrack(item as MusicItem))
+        .filter((item): item is Track => Boolean(item));
+      const webVideoTracks: Track[] = (((webVidRes as any)?.videos ?? (webVidRes as any)?.results ?? []) as any[])
+        .slice(0, 6)
+        .map((v: any): Track | null => {
+          const vid = typeof v?.id === "string" ? v.id : "";
+          if (!isVideoId(vid)) return null;
+          const rawTitle = v?.title?.text || v?.title?.toString() || "";
+          if (!rawTitle) return null;
+          const author = v?.author?.name || v?.channel?.name || "YouTube";
+          const durSec = typeof v?.duration?.seconds === "number" ? v.duration.seconds : undefined;
+          return {
+            id: vid,
+            source: "youtube",
+            title: rawTitle,
+            artist: author,
+            artworkUrl: selectArtworkUrl(collectArtworkCandidates(v?.thumbnails)),
+            durationSec: durSec,
+            isVideo: true,
+          };
+        })
+        .filter((item): item is Track => Boolean(item));
+      const scTracks: Track[] = scHits.map((hit) => hit.track);
+      let tracks: Track[] = this.uniqueById([
+        ...songTracks,
+        ...scTracks,
+        ...videoTracks,
+        ...webVideoTracks,
+      ]);
 
       if (tracks.length === 0) {
-        const vidResponse = await client.music.search(normalizedQuery, { type: "video" }).catch(() => null);
-        if (vidResponse?.videos?.contents) {
-          tracks = this.uniqueById(
-            (vidResponse.videos.contents as unknown[])
-              .map((item: unknown) => this.toTrack(item as MusicItem))
-              .filter((item): item is Track => Boolean(item)),
-          );
+        const apiFallback = await searchYouTubeDataApi(normalizedQuery, 12).catch(() => []);
+        if (apiFallback.length > 0) {
+          tracks = apiFallback;
         }
       }
 
@@ -7352,6 +7776,14 @@ export class YouTubeMusicDataSource extends DataSource {
       });
       return tracks;
     } catch (error) {
+      const apiFallback = await searchYouTubeDataApi(normalizedQuery, 12).catch(() => []);
+      if (apiFallback.length > 0) {
+        logInternalWarn("YouTubeMusicDataSource.searchTracks recovered via YouTube Data API v3", {
+          query: normalizedQuery,
+          trackCount: apiFallback.length,
+        });
+        return apiFallback;
+      }
       logInternalError("YouTubeMusicDataSource.searchTracks failed", error, {
         query: normalizedQuery,
       });
@@ -7490,6 +7922,16 @@ export class YouTubeMusicDataSource extends DataSource {
     try {
       const recommendationTracks: Track[] = [];
 
+      if (isSoundCloudId(seed.id) || seed.source === "soundcloud") {
+        const scRelated = await SoundCloudService.getRelatedTracks(seed.id, 25);
+        for (const relTrack of scRelated) {
+          if (relTrack.id !== seed.id) recommendationTracks.push(relTrack);
+        }
+        if (recommendationTracks.length > 0) {
+          return this.uniqueById(recommendationTracks);
+        }
+      }
+
       try {
         const client = await this.getMusicClient();
         const panel = await client.music.getUpNext(seed.id, true);
@@ -7595,15 +8037,23 @@ export class YouTubeMusicDataSource extends DataSource {
    * so playback uses the cached official id when present (or the original id) and warms
    * the cache in the background instead of blocking sound on it.
    */
-  private peekCachedTopicId(track: Track): string | null {
-    if (
+  private shouldPreserveOwnStream(track: Track): boolean {
+    return (
       track.source === "local" ||
+      track.source === "soundcloud" ||
+      track.source === "spotify" ||
+      isSoundCloudId(track.id) ||
+      track.isVideo === true ||
       !track.title ||
       !track.artist ||
       track.artist === "Unknown artist" ||
       track.artist.toLowerCase().endsWith("- topic") ||
       this.isSpecialAudioVersion(track.title)
-    ) {
+    );
+  }
+
+  private peekCachedTopicId(track: Track): string | null {
+    if (this.shouldPreserveOwnStream(track)) {
       return null;
     }
     const cleanTitle = cleanSongTitle(track.title);
@@ -7614,7 +8064,7 @@ export class YouTubeMusicDataSource extends DataSource {
     if (mem) return mem;
     if (typeof localStorage !== "undefined") {
       try {
-        const cached = localStorage.getItem(`yt_topic_${key}`);
+        const cached = localStorage.getItem(`yt_topic_v2_${key}`);
         if (cached) {
           this.topicSongCache.set(key, cached);
           return cached;
@@ -7626,14 +8076,7 @@ export class YouTubeMusicDataSource extends DataSource {
 
   /** True when a track would benefit from a background topic-cache warm. */
   private needsTopicLookup(track: Track): boolean {
-    return !(
-      track.source === "local" ||
-      !track.title ||
-      !track.artist ||
-      track.artist === "Unknown artist" ||
-      track.artist.toLowerCase().endsWith("- topic") ||
-      this.isSpecialAudioVersion(track.title)
-    ) && this.peekCachedTopicId(track) === null;
+    return !this.shouldPreserveOwnStream(track) && this.peekCachedTopicId(track) === null;
   }
 
   /** Fire-and-forget topic warm so the *next* play for this song hits the cache. */
@@ -7656,12 +8099,12 @@ export class YouTubeMusicDataSource extends DataSource {
     if (this.topicSongCache.has(key)) return this.topicSongCache.get(key)!;
     if (typeof localStorage !== "undefined") {
       try {
-        const cached = localStorage.getItem(`yt_topic_${key}`);
+        const cached = localStorage.getItem(`yt_topic_v2_${key}`);
         if (cached) {
           this.topicSongCache.set(key, cached);
-          const cachedArt = localStorage.getItem(`yt_topic_art_${key}`);
+          const cachedArt = localStorage.getItem(`yt_topic_v2_art_${key}`);
           if (cachedArt) this.topicArtworkCache.set(key, cachedArt);
-          const cachedAlb = localStorage.getItem(`yt_topic_alb_${key}`);
+          const cachedAlb = localStorage.getItem(`yt_topic_v2_alb_${key}`);
           if (cachedAlb) this.topicAlbumCache.set(key, cachedAlb);
           return cached;
         }
@@ -7703,12 +8146,20 @@ export class YouTubeMusicDataSource extends DataSource {
           continue;
         }
 
-        if (itemArtist && tArtist) {
-          if (itemArtist === tArtist) {
-            score += 50;
-          } else if (itemArtist.includes(tArtist) || tArtist.includes(itemArtist)) {
-            score += 35;
-          }
+        const normalizedItemArtist = itemArtist.replace(/\s*-\s*topic$/i, "").trim();
+        const artistMatches = Boolean(
+          normalizedItemArtist &&
+          tArtist &&
+          (normalizedItemArtist === tArtist ||
+            normalizedItemArtist.includes(tArtist) ||
+            tArtist.includes(normalizedItemArtist)),
+        );
+        if (!artistMatches) continue;
+
+        if (normalizedItemArtist === tArtist) {
+          score += 50;
+        } else {
+          score += 35;
         }
 
         // Strongly prioritize official song releases over music videos
@@ -7737,9 +8188,9 @@ export class YouTubeMusicDataSource extends DataSource {
           const itemDuration = this.getTrackDuration(item)?.durationSec;
           if (itemDuration && itemDuration > 0) {
             const diff = Math.abs(itemDuration - durationSec);
+            if (diff > 15) continue;
             if (diff <= 3) score += 30;
             else if (diff <= 8) score += 15;
-            else if (diff > 30) score -= 25;
           }
         }
 
@@ -7750,7 +8201,7 @@ export class YouTubeMusicDataSource extends DataSource {
         }
       }
 
-      if (bestSongId && highestScore >= 70) {
+      if (bestSongId && highestScore >= 100) {
         logInternalInfo("YouTubeMusicDataSource: resolved official topic song from Music client", {
           originalId: currentId,
           topicId: bestSongId,
@@ -7768,18 +8219,18 @@ export class YouTubeMusicDataSource extends DataSource {
             if (itemAlbum.id) knownAlbumArtworkCache.set(itemAlbum.id, itemArtwork);
             if (itemAlbum.name) knownAlbumArtworkCache.set(itemAlbum.name.toLowerCase().trim(), itemArtwork);
             if (typeof localStorage !== "undefined") {
-              try { localStorage.setItem(`yt_topic_art_${key}`, itemArtwork); } catch {}
+              try { localStorage.setItem(`yt_topic_v2_art_${key}`, itemArtwork); } catch {}
             }
           }
           if (itemAlbum.name) {
             this.topicAlbumCache.set(key, itemAlbum.name);
             if (typeof localStorage !== "undefined") {
-              try { localStorage.setItem(`yt_topic_alb_${key}`, itemAlbum.name); } catch {}
+              try { localStorage.setItem(`yt_topic_v2_alb_${key}`, itemAlbum.name); } catch {}
             }
           }
         }
         if (typeof localStorage !== "undefined") {
-          try { localStorage.setItem(`yt_topic_${key}`, bestSongId); } catch {}
+          try { localStorage.setItem(`yt_topic_v2_${key}`, bestSongId); } catch {}
         }
         return bestSongId;
       }
@@ -7811,7 +8262,15 @@ export class YouTubeMusicDataSource extends DataSource {
         const tTitle = cleanTitle.toLowerCase();
         const titleMatches = vTitle === tTitle || vTitle.includes(tTitle) || tTitle.includes(vTitle);
 
-        if ((isTopicChannel || isTopicDesc) && titleMatches) {
+        const normalizedVAuthor = vAuthor.replace(/\s*-\s*topic$/i, "").trim();
+        const tArtist = cleanArtist.toLowerCase();
+        const artistMatches = Boolean(
+          normalizedVAuthor &&
+          tArtist &&
+          (normalizedVAuthor === tArtist || normalizedVAuthor.includes(tArtist) || tArtist.includes(normalizedVAuthor)),
+        );
+
+        if ((isTopicChannel || isTopicDesc) && titleMatches && artistMatches) {
           logInternalInfo("YouTubeMusicDataSource: resolved official topic song from Web client", {
             originalId: currentId,
             topicId: vId,
@@ -7821,7 +8280,7 @@ export class YouTubeMusicDataSource extends DataSource {
           });
           this.topicSongCache.set(key, vId);
           if (typeof localStorage !== "undefined") {
-            try { localStorage.setItem(`yt_topic_${key}`, vId); } catch {}
+            try { localStorage.setItem(`yt_topic_v2_${key}`, vId); } catch {}
           }
           return vId;
         }
@@ -7836,20 +8295,13 @@ export class YouTubeMusicDataSource extends DataSource {
 
     this.topicSongCache.set(key, currentId);
     if (typeof localStorage !== "undefined") {
-      try { localStorage.setItem(`yt_topic_${key}`, currentId); } catch {}
+      try { localStorage.setItem(`yt_topic_v2_${key}`, currentId); } catch {}
     }
     return currentId;
   }
 
   private async resolveTopicSongTargetId(track: Track): Promise<string> {
-    if (
-      track.source === "local" ||
-      !track.title ||
-      !track.artist ||
-      track.artist === "Unknown artist" ||
-      track.artist.toLowerCase().endsWith("- topic") ||
-      this.isSpecialAudioVersion(track.title)
-    ) {
+    if (this.shouldPreserveOwnStream(track)) {
       return track.id;
     }
 
@@ -7871,13 +8323,7 @@ export class YouTubeMusicDataSource extends DataSource {
   }
 
   async resolveOfficialTrack(track: Track): Promise<{ id: string; artworkUrl?: string; album?: string } | null> {
-    if (
-      track.source === "local" ||
-      !track.title ||
-      !track.artist ||
-      track.artist === "Unknown artist" ||
-      this.isSpecialAudioVersion(track.title)
-    ) {
+    if (this.shouldPreserveOwnStream(track)) {
       return null;
     }
 
@@ -7888,9 +8334,9 @@ export class YouTubeMusicDataSource extends DataSource {
 
       const targetId = await this.resolveTopicSongTargetId(track);
       const artworkUrl = this.topicArtworkCache.get(key)
-        || (typeof localStorage !== "undefined" ? localStorage.getItem(`yt_topic_art_${key}`) || undefined : undefined);
+        || (typeof localStorage !== "undefined" ? localStorage.getItem(`yt_topic_v2_art_${key}`) || undefined : undefined);
       const album = this.topicAlbumCache.get(key)
-        || (typeof localStorage !== "undefined" ? localStorage.getItem(`yt_topic_alb_${key}`) || undefined : undefined);
+        || (typeof localStorage !== "undefined" ? localStorage.getItem(`yt_topic_v2_alb_${key}`) || undefined : undefined);
 
       return {
         id: targetId,
@@ -8699,6 +9145,13 @@ export class YouTubeMusicDataSource extends DataSource {
       return this.getRustStreamData(track);
     }
 
+    if (isSoundCloudId(track.id) || track.source === "soundcloud") {
+      const resolved = await SoundCloudService.resolveStream(track.id);
+      return resolved.kind === "url"
+        ? { mimeType: resolved.mimeType, sourceUrl: resolved.url }
+        : { mimeType: resolved.mimeType, bytes: resolved.bytes };
+    }
+
     if (track.source === "local") {
       if (!track.localPath) {
         throw new Error("Local track path is missing.");
@@ -8791,6 +9244,25 @@ export class YouTubeMusicDataSource extends DataSource {
       return {
         mimeType: track.mimeType ?? "audio/mpeg",
         sourceUrl: track.streamUrl,
+      };
+    }
+
+    if (isSoundCloudId(track.id) || track.source === "soundcloud") {
+      const resolved = await SoundCloudService.resolveStreamUrlFast(track.id);
+      if (resolved.kind === "url") {
+        return {
+          mimeType: resolved.mimeType,
+          sourceUrl: resolved.url,
+          rustSource: { kind: "stream", url: resolved.url, mimeType: resolved.mimeType },
+        };
+      }
+      return {
+        mimeType: resolved.mimeType,
+        rustSource: {
+          kind: "hls",
+          url: resolved.url,
+          mimeType: resolved.mimeType,
+        },
       };
     }
 
@@ -8935,6 +9407,11 @@ export class YouTubeMusicDataSource extends DataSource {
    * anything else that needs YouTube to say what it points at.
    */
   async resolveLink(url: string): Promise<ResolvedLink | null> {
+    const openTune = looksLikeOpenTuneLink(url) ? parseOpenTuneLink(url) : null;
+    if (openTune) {
+      logInternalInfo("YouTubeMusicDataSource.resolveLink parsed OpenTune link", { kind: openTune.kind });
+      return openTune;
+    }
     const local = parseYouTubeLink(url);
     if (local) {
       logInternalInfo("YouTubeMusicDataSource.resolveLink parsed locally", { kind: local.kind });
@@ -9071,13 +9548,22 @@ export class YouTubeMusicDataSource extends DataSource {
     const empty: SearchResults = { artists: [], tracks: [], albums: [], playlists: [] };
     if (!normalizedQuery) return empty;
 
-    const cacheKey = `youtube-music:search:${category}:v4:${normalizedQuery.toLocaleLowerCase()}`;
+    const cacheKey = `youtube-music:search:${category}:v6:${normalizedQuery.toLocaleLowerCase()}`;
     const cached = await getCachedJson<SearchResults>(cacheKey);
     if (cached) return cached;
 
     try {
       const client = await this.getMusicClient();
-      let response: any = await client.music.search(normalizedQuery, { type: category });
+      const emptySpotifyCatalog: SpotifyCatalogSearchResult = { tracks: [], artists: [], albums: [], playlists: [] };
+      let [response, scHits, spotifyCatalog]: [any, Awaited<ReturnType<typeof SoundCloudService.searchTracks>>, SpotifyCatalogSearchResult] = await Promise.all([
+        client.music.search(normalizedQuery, { type: category }),
+        category === "song"
+          ? SoundCloudService.searchTracks(normalizedQuery, 20, AbortSignal.timeout(2500)).catch(() => [])
+          : Promise.resolve([]),
+        category === "song"
+          ? SpotifyService.searchCatalog(normalizedQuery, 12).catch(() => emptySpotifyCatalog)
+          : Promise.resolve(emptySpotifyCatalog),
+      ]);
       let items = this.collectMusicItems(response.page, BROWSE_ITEM_TYPES);
 
       // Deep continuations: fetch up to 4 continuation batches to bring 80-100+ items
@@ -9110,7 +9596,7 @@ export class YouTubeMusicDataSource extends DataSource {
         }
       }
 
-      const results: SearchResults = {
+      const baseResults: SearchResults = {
         artists: this.uniqueById(
           items
             .filter((item) => item.item_type === "artist")
@@ -9135,6 +9621,16 @@ export class YouTubeMusicDataSource extends DataSource {
             .filter((item): item is Playlist => Boolean(item)),
         ),
       };
+
+      const results =
+        category === "song"
+          ? mergeMultiSourceSearch({
+              query: normalizedQuery,
+              ytResults: baseResults,
+              scHits,
+              spotifyCatalog,
+            })
+          : baseResults;
 
       await setCachedJson(cacheKey, results);
       logInternalInfo("YouTubeMusicDataSource.searchCategory", {

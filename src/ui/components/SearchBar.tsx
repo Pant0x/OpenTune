@@ -8,6 +8,12 @@ import {
   SearchIcon,
   ClockIcon,
   PlayIcon,
+  MenuDotsIcon,
+  Widget5Icon,
+  MusicNote2Icon,
+  UserRoundedIcon,
+  VinylIcon,
+  PlaylistMinimalisticIcon,
 } from "@/ui/icons";
 import { isMacOS, primaryModifierLabel } from "../platform";
 import { playerController, searchController } from "../../player/playerStore";
@@ -16,10 +22,14 @@ import { motion, AnimatePresence } from "motion/react";
 import type { Album, Artist, Playlist, SearchResults, Track } from "../../datasource/types";
 import { useArtistNavigation, useAlbumNavigation } from "./ArtistLinks";
 import { TrackArtwork } from "./TrackArtwork";
+import { ExplicitBadge, TrackSourceBadge } from "./TrackMetaBadges";
+import { useTrackContextMenu } from "./TrackContextMenu";
+import { getVideoArtworkFallback } from "../../datasource/youtube/artwork";
 import { useSpotifyArtistAvatar } from "../../services/SpotifyService";
 import { recordSearchSelection, simplifyText } from "../../player/searchAffinity";
 import { normTranslit, parseSubscriberCount } from "../../datasource/searchNormalize";
 import { parsePlaylistShareLink, registerSharedPlaylist } from "../../player/playlistShare";
+import { useT } from "../settings/i18n";
 
 const RECENT_SEARCHES_KEY = "amber:recent-searches";
 const MAX_RECENT_SEARCHES = 6;
@@ -94,7 +104,7 @@ function SearchTopArtistRow({
         onClick={() => onSelect(artist)}
         className="group flex items-center gap-3.5 w-full rounded-xl p-2.5 text-left transition-colors hover:bg-muted/60 focus-visible:outline-none"
       >
-        <div className="size-12 shrink-0 overflow-hidden rounded-full bg-muted/40 ring-1 ring-border/20 shadow-md">
+        <div className="size-12 shrink-0 overflow-hidden rounded-full bg-muted/40 shadow-md">
           <TrackArtwork
             artworkUrl={spotifyAvatar || artist.artworkUrl}
             size={48}
@@ -128,11 +138,14 @@ export function SearchBar({
   const [isOpen, setIsOpen] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(-1);
   const [recentSearches, setRecentSearches] = useState(loadRecentSearches);
+  const [activePill, setActivePill] = useState<"all" | "songs" | "artists" | "albums" | "playlists">("all");
+  const { openTrackMenu } = useTrackContextMenu();
 
   const navigateArtist = useArtistNavigation();
   const navigateAlbum = useAlbumNavigation();
 
   const inputRef = useRef<HTMLInputElement>(null);
+  const t = useT();
   const containerRef = useRef<HTMLDivElement>(null);
   const debounceTimerRef = useRef<number | null>(null);
   const requestIdRef = useRef(0);
@@ -222,7 +235,7 @@ export function SearchBar({
     }
     debounceTimerRef.current = window.setTimeout(() => {
       fetchSuggestionsAndPreview(value);
-    }, 150);
+    }, 100);
   };
 
   const handleExecuteSearch = (searchQuery: string) => {
@@ -272,7 +285,8 @@ export function SearchBar({
     recordSearchSelection(query, { id: track.id, title: track.title, artist: track.artist });
     saveRecentSearch(track.title);
     setRecentSearches(loadRecentSearches());
-    void playerController.playTrackById(track.id);
+    // Start cleanly from the clicked song and build radio up-next rather than dumping search rows
+    void playerController.playTrackById(track.id, [track], true);
   };
 
   const handleRemoveRecentSearch = (e: React.MouseEvent, item: string) => {
@@ -407,9 +421,18 @@ export function SearchBar({
 
     return artists[0];
   }, [previewResults?.artists, query, suggestions]);
-  const matchingAlbums = (previewResults?.albums ?? []).slice(0, 2);
-  const matchingPlaylists = (previewResults?.playlists ?? []).slice(0, 2);
-  const matchingTracks = (previewResults?.tracks ?? []).slice(0, 2);
+  const matchingAlbums = (previewResults?.albums ?? []).slice(0, activePill === "albums" ? 8 : 3);
+  const matchingPlaylists = (previewResults?.playlists ?? []).slice(0, activePill === "playlists" ? 8 : 2);
+  const matchingTracks = (previewResults?.tracks ?? []).slice(0, activePill === "songs" ? 10 : 6);
+  const matchingArtistsList = (previewResults?.artists ?? []).slice(0, activePill === "artists" ? 8 : 3);
+
+  const queryNormSimp = simplifyText(query);
+  const isTrackTopMatch = Boolean(
+    matchingTracks[0] &&
+    queryNormSimp &&
+    (simplifyText(matchingTracks[0].title) === queryNormSimp ||
+      (matchingArtist && simplifyText(matchingArtist.name) !== queryNormSimp && simplifyText(matchingTracks[0].title).includes(queryNormSimp)))
+  );
 
   const sharedPlaylistPreview = useMemo(() => {
     const rawTrimmed = query.trim();
@@ -468,8 +491,8 @@ export function SearchBar({
       )}
 
       <div className="relative flex min-w-0 flex-1 items-center">
-        <div className="group relative flex h-8 sm:h-8.5 w-full items-center gap-2 rounded-full bg-black/[0.05] dark:bg-white/[0.06] hover:bg-black/[0.08] dark:hover:bg-white/[0.11] focus-within:bg-black/[0.10] dark:focus-within:bg-white/[0.14] backdrop-blur-xl px-3 border border-black/10 dark:border-white/10 shadow-sm transition-all focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/20">
-          <SearchIcon size={15} className="shrink-0 text-muted-foreground transition-colors group-focus-within:text-primary" />
+        <div className="group relative flex h-8 sm:h-8.5 w-full items-center gap-2 rounded-full bg-black/[0.05] dark:bg-white/[0.06] hover:bg-black/[0.08] dark:hover:bg-white/[0.11] focus-within:bg-black/[0.09] dark:focus-within:bg-white/[0.12] backdrop-blur-xl px-3 border border-black/10 dark:border-white/10 focus-within:border-black/25 dark:focus-within:border-white/25 transition-colors">
+          <SearchIcon size={15} className="shrink-0 text-muted-foreground transition-colors group-focus-within:text-foreground" />
           <input
             ref={inputRef}
             type="text"
@@ -483,10 +506,12 @@ export function SearchBar({
               if (!isOpen) setIsOpen(true);
             }}
             onKeyDown={handleKeyDown}
-            placeholder="What do you want to play?"
+            placeholder={t("search.placeholder")}
             aria-label="Search music"
+            spellCheck={false}
+            autoComplete="off"
             data-tauri-drag-region="none"
-            className="min-w-0 flex-1 bg-transparent text-xs sm:text-sm text-foreground placeholder:text-muted-foreground/70 outline-none"
+            className="min-w-0 flex-1 bg-transparent border-0 text-xs sm:text-sm text-foreground placeholder:text-muted-foreground/70 outline-none focus:outline-none focus-visible:outline-none"
           />
 
           {query ? (
@@ -513,10 +538,46 @@ export function SearchBar({
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 4, scale: 0.98 }}
               transition={{ duration: 0.12 }}
-              className="absolute left-0 right-0 top-full mt-1.5 max-h-[75vh] overflow-y-auto rounded-2xl bg-card border border-border shadow-2xl backdrop-blur-2xl p-2 flex flex-col gap-2 z-50"
+              className="absolute left-0 right-0 top-full mt-1.5 max-h-[75vh] overflow-hidden rounded-2xl bg-card border border-border shadow-2xl backdrop-blur-2xl flex flex-col z-50"
             >
               {hasQuery ? (
                 <>
+                  {/* Liner-style Animated Filter Pills (pinned shrink-0 so pills never compress or clip) */}
+                  <div className="shrink-0 flex items-center gap-1.5 px-2.5 pt-2.5 pb-2 overflow-x-auto no-scrollbar border-b border-border/25">
+                    {([
+                      { id: "all", label: "All", Icon: Widget5Icon },
+                      { id: "songs", label: "Songs", Icon: MusicNote2Icon },
+                      { id: "artists", label: "Artists", Icon: UserRoundedIcon },
+                      { id: "albums", label: "Albums", Icon: VinylIcon },
+                      { id: "playlists", label: "Playlists", Icon: PlaylistMinimalisticIcon },
+                    ] as const).map(({ id, label, Icon }) => {
+                      const active = activePill === id;
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          onClick={() => setActivePill(id)}
+                          className={cn(
+                            "relative inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors shrink-0 cursor-pointer focus-visible:outline-none",
+                            active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
+                          )}
+                        >
+                          {active && (
+                            <motion.span
+                              layoutId="searchbar-filter-pill"
+                              transition={{ type: "spring", stiffness: 450, damping: 34 }}
+                              className="absolute inset-0 rounded-full bg-foreground/12"
+                            />
+                          )}
+                          <Icon size={13} className="relative z-10 shrink-0" />
+                          <span className="relative z-10">{label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="min-h-0 flex-1 overflow-y-auto p-2 flex flex-col gap-2">
+
                   {/* Shared Playlist Link Quick Action */}
                   {sharedPlaylistPreview && (
                     <div className="pb-1.5 border-b border-border/30">
@@ -528,7 +589,7 @@ export function SearchBar({
                         onClick={() => handleSelectPlaylist(sharedPlaylistPreview)}
                         className="group flex items-center gap-3 w-full rounded-xl p-2.5 text-left bg-primary/10 hover:bg-primary/20 transition-colors"
                       >
-                        <div className="size-10 shrink-0 overflow-hidden rounded-lg bg-primary/20 ring-1 ring-primary/40 flex items-center justify-center">
+                        <div className="size-10 shrink-0 overflow-hidden rounded-lg bg-primary/20 flex items-center justify-center">
                           {sharedPlaylistPreview.artworkUrl ? (
                             <TrackArtwork artworkUrl={sharedPlaylistPreview.artworkUrl} size={40} className="size-full object-cover" />
                           ) : (
@@ -574,86 +635,129 @@ export function SearchBar({
                     </div>
                   )}
 
-                  {/* 2. Closest Matching Artist (Spotify style) */}
-                  {matchingArtist && (
-                    <SearchTopArtistRow
-                      artist={matchingArtist}
-                      onSelect={handleSelectArtist}
-                    />
+                  {/* 2. Top Artist match when in All or Artists tab */}
+                  {(activePill === "all" || activePill === "artists") && (
+                    activePill === "artists" ? (
+                      matchingArtistsList.length > 0 && (
+                        <div className="flex flex-col gap-0.5 pt-1">
+                          {matchingArtistsList.map((artist) => (
+                            <SearchTopArtistRow key={artist.id} artist={artist} onSelect={handleSelectArtist} />
+                          ))}
+                        </div>
+                      )
+                    ) : !isTrackTopMatch && matchingArtist ? (
+                      <SearchTopArtistRow artist={matchingArtist} onSelect={handleSelectArtist} />
+                    ) : null
                   )}
 
-                  {/* 3. Related Albums & Playlists */}
-                  {(matchingAlbums.length > 0 || matchingPlaylists.length > 0 || matchingTracks.length > 0) && (
-                    <div className="pt-1 border-t border-border/30 flex flex-col gap-1">
-                      <div className="px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/70">
-                        Top Results & Releases
-                      </div>
+                  {/* 3. Crisp Liner-style Results List */}
+                  {((activePill === "all" && (matchingTracks.length > 0 || matchingAlbums.length > 0 || matchingPlaylists.length > 0)) ||
+                    (activePill === "songs" && matchingTracks.length > 0) ||
+                    (activePill === "albums" && matchingAlbums.length > 0) ||
+                    (activePill === "playlists" && matchingPlaylists.length > 0)) && (
+                    <div className="flex flex-col gap-0.5 pt-0.5">
+                      {(activePill === "all" || activePill === "songs") &&
+                        matchingTracks.map((track) => {
+                          const art = track.artworkUrl || (track.id ? getVideoArtworkFallback(track.id) : undefined);
+                          return (
+                            <div
+                              key={`trk-${track.id}`}
+                              role="button"
+                              tabIndex={0}
+                              onClick={() => handlePlayTrack(track)}
+                              onContextMenu={(e) => {
+                                e.preventDefault();
+                                openTrackMenu(e, track);
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter" || e.key === " ") {
+                                  e.preventDefault();
+                                  handlePlayTrack(track);
+                                }
+                              }}
+                              className="group flex items-center gap-3 w-full rounded-xl px-2 py-1.5 text-left transition-colors hover:bg-muted/60 cursor-pointer"
+                            >
+                              <div className="relative size-10 shrink-0 overflow-hidden rounded-lg bg-muted/30">
+                                <TrackArtwork artworkUrl={art} preferProxy size={40} className="size-full object-cover" iconSize={18} />
+                                <span className="absolute inset-0 grid place-items-center bg-black/45 opacity-0 transition-opacity group-hover:opacity-100">
+                                  <PlayIcon size={15} className="text-white fill-white" />
+                                </span>
+                              </div>
+                              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                                <div className="flex min-w-0 items-center gap-1.5">
+                                  <span className="truncate text-[13px] font-medium text-foreground group-hover:text-primary transition-colors">
+                                    {track.title}
+                                  </span>
+                                  <TrackSourceBadge track={track} />
+                                </div>
+                                <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                                  {track.isExplicit && <ExplicitBadge className="size-[13px] text-[9px]" />}
+                                  <span className="truncate">{track.artist}</span>
+                                </div>
+                              </div>
+                              {track.duration && (
+                                <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground pr-1">
+                                  {track.duration}
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                aria-label="Track options"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openTrackMenu(e, track);
+                                }}
+                                className="shrink-0 rounded-lg p-1 text-muted-foreground opacity-60 hover:opacity-100 hover:bg-foreground/10 hover:text-foreground transition-all cursor-pointer"
+                              >
+                                <MenuDotsIcon size={15} />
+                              </button>
+                            </div>
+                          );
+                        })}
 
-                      {matchingAlbums.map((album) => (
-                        <button
-                          key={`alb-${album.id}`}
-                          type="button"
-                          onClick={() => handleSelectAlbum(album)}
-                          className="group flex items-center gap-3 w-full rounded-xl p-2 text-left transition-colors hover:bg-muted/60"
-                        >
-                          <div className="size-10 shrink-0 overflow-hidden rounded-lg bg-muted/30 ring-1 ring-border/20">
-                            <TrackArtwork artworkUrl={album.artworkUrl} size={40} className="size-full object-cover" iconSize={18} />
-                          </div>
-                          <div className="flex min-w-0 flex-1 flex-col">
-                            <span className="truncate text-sm font-medium text-foreground group-hover:text-primary transition-colors">
-                              {album.title}
-                            </span>
-                            <span className="truncate text-xs text-muted-foreground">
-                              Album {album.artist ? `• ${album.artist}` : ""}
-                            </span>
-                          </div>
-                        </button>
-                      ))}
+                      {(activePill === "all" || activePill === "albums") &&
+                        matchingAlbums.map((album) => (
+                          <button
+                            key={`alb-${album.id}`}
+                            type="button"
+                            onClick={() => handleSelectAlbum(album)}
+                            className="group flex items-center gap-3 w-full rounded-xl px-2 py-1.5 text-left transition-colors hover:bg-muted/60 cursor-pointer"
+                          >
+                            <div className="size-10 shrink-0 overflow-hidden rounded-lg bg-muted/30">
+                              <TrackArtwork artworkUrl={album.artworkUrl} preferProxy size={40} className="size-full object-cover" iconSize={18} />
+                            </div>
+                            <div className="flex min-w-0 flex-1 flex-col">
+                              <span className="truncate text-[13px] font-medium text-foreground group-hover:text-primary transition-colors">
+                                {album.title}
+                              </span>
+                              <span className="truncate text-xs text-muted-foreground">
+                                Album {album.artist ? `• ${album.artist}` : ""}
+                              </span>
+                            </div>
+                          </button>
+                        ))}
 
-                      {matchingPlaylists.map((playlist) => (
-                        <button
-                          key={`pl-${playlist.id}`}
-                          type="button"
-                          onClick={() => handleSelectPlaylist(playlist)}
-                          className="group flex items-center gap-3 w-full rounded-xl p-2 text-left transition-colors hover:bg-muted/60"
-                        >
-                          <div className="size-10 shrink-0 overflow-hidden rounded-lg bg-muted/30 ring-1 ring-border/20">
-                            <TrackArtwork artworkUrl={playlist.artworkUrl} size={40} className="size-full object-cover" iconSize={18} />
-                          </div>
-                          <div className="flex min-w-0 flex-1 flex-col">
-                            <span className="truncate text-sm font-medium text-foreground group-hover:text-primary transition-colors">
-                              {playlist.title}
-                            </span>
-                            <span className="truncate text-xs text-muted-foreground">
-                              Playlist {playlist.owner ? `• ${playlist.owner}` : ""}
-                            </span>
-                          </div>
-                        </button>
-                      ))}
-
-                      {matchingTracks.map((track) => (
-                        <button
-                          key={`trk-${track.id}`}
-                          type="button"
-                          onClick={() => handlePlayTrack(track)}
-                          className="group flex items-center gap-3 w-full rounded-xl p-2 text-left transition-colors hover:bg-muted/60"
-                        >
-                          <div className="relative size-10 shrink-0 overflow-hidden rounded-lg bg-muted/30 ring-1 ring-border/20">
-                            <TrackArtwork artworkUrl={track.artworkUrl} size={40} className="size-full object-cover" iconSize={18} />
-                            <span className="absolute inset-0 grid place-items-center bg-black/40 opacity-0 transition-opacity group-hover:opacity-100">
-                              <PlayIcon size={16} className="text-white fill-white" />
-                            </span>
-                          </div>
-                          <div className="flex min-w-0 flex-1 flex-col">
-                            <span className="truncate text-sm font-medium text-foreground group-hover:text-primary transition-colors">
-                              {track.title}
-                            </span>
-                            <span className="truncate text-xs text-muted-foreground">
-                              Song • {track.artist}
-                            </span>
-                          </div>
-                        </button>
-                      ))}
+                      {(activePill === "all" || activePill === "playlists") &&
+                        matchingPlaylists.map((playlist) => (
+                          <button
+                            key={`pl-${playlist.id}`}
+                            type="button"
+                            onClick={() => handleSelectPlaylist(playlist)}
+                            className="group flex items-center gap-3 w-full rounded-xl px-2 py-1.5 text-left transition-colors hover:bg-muted/60 cursor-pointer"
+                          >
+                            <div className="size-10 shrink-0 overflow-hidden rounded-lg bg-muted/30">
+                              <TrackArtwork artworkUrl={playlist.artworkUrl} preferProxy size={40} className="size-full object-cover" iconSize={18} />
+                            </div>
+                            <div className="flex min-w-0 flex-1 flex-col">
+                              <span className="truncate text-[13px] font-medium text-foreground group-hover:text-primary transition-colors">
+                                {playlist.title}
+                              </span>
+                              <span className="truncate text-xs text-muted-foreground">
+                                Playlist {playlist.owner ? `• ${playlist.owner}` : ""}
+                              </span>
+                            </div>
+                          </button>
+                        ))}
                     </div>
                   )}
 
@@ -666,10 +770,11 @@ export function SearchBar({
                     <SearchIcon size={13} className="text-primary" />
                     <span>See all results for &quot;{query}&quot;</span>
                   </button>
+                  </div>
                 </>
               ) : recentSearches.length > 0 ? (
                 /* Recent Searches */
-                <div>
+                <div className="min-h-0 flex-1 overflow-y-auto p-2">
                   <div className="flex items-center justify-between px-3 py-1.5">
                     <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/70">
                       Recent Searches

@@ -1,7 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { logInternalDebug, logInternalWarn } from "../internal/logging";
 import {
+  getDiscordArtistHeader,
+  getDiscordCustomClientId,
   getDiscordPresenceEnabled,
+  getDiscordShowButton,
+  getDiscordShowTimestamps,
   setDiscordPresenceEnabled,
 } from "../ui/settings/discord";
 
@@ -10,20 +14,28 @@ export interface DiscordPresenceData {
   artist: string;
   album: string;
   artworkUrl?: string;
+  smallImageUrl?: string;
   songUrl?: string;
   artistUrl?: string;
   albumUrl?: string;
   duration: number; // in seconds
   currentTime: number; // in seconds
   isPlaying: boolean;
+  statusDisplayType?: number;
+  showTimestamps?: boolean;
+  buttonLabel?: string;
+  buttonUrl?: string;
+  clientId?: string;
 }
 
 const DISCORD_TEXT_LIMIT = 128;
+const DISCORD_BUTTON_LABEL_LIMIT = 32;
 const DISCORD_ASSET_URL_LIMIT = 1024;
 const TRUSTED_PRESENCE_LINK_HOSTS = new Set([
   "music.youtube.com",
   "youtube.com",
   "www.youtube.com",
+  "open.spotify.com",
   "github.com",
 ]);
 
@@ -67,17 +79,31 @@ export function presenceDedupeKey(data: DiscordPresenceData): string {
 }
 
 function sanitizePresenceData(data: DiscordPresenceData): DiscordPresenceData {
+  const showButton = getDiscordShowButton();
+  const rawButtonLabel = showButton ? data.buttonLabel?.replace(/\s+/g, " ").trim() : undefined;
+  const buttonLabel = rawButtonLabel
+    ? rawButtonLabel.slice(0, DISCORD_BUTTON_LABEL_LIMIT)
+    : undefined;
+  const buttonUrl = showButton ? sanitizePresenceLink(data.buttonUrl) : undefined;
+  const customClientId = (data.clientId ?? getDiscordCustomClientId()).replace(/\D/g, "");
+
   return {
     title: sanitizeDiscordText(data.title),
     artist: sanitizeDiscordText(data.artist),
     album: sanitizeDiscordText(data.album),
     artworkUrl: sanitizeArtworkUrl(data.artworkUrl),
+    smallImageUrl: sanitizeArtworkUrl(data.smallImageUrl),
     songUrl: sanitizePresenceLink(data.songUrl),
     artistUrl: sanitizePresenceLink(data.artistUrl),
     albumUrl: sanitizePresenceLink(data.albumUrl),
     duration: Math.max(0, Math.floor(Number.isFinite(data.duration) ? data.duration : 0)),
     currentTime: Math.max(0, Math.floor(Number.isFinite(data.currentTime) ? data.currentTime : 0)),
     isPlaying: data.isPlaying,
+    statusDisplayType: data.statusDisplayType ?? (getDiscordArtistHeader() ? 1 : 0),
+    showTimestamps: data.showTimestamps ?? getDiscordShowTimestamps(),
+    buttonLabel: buttonLabel && buttonUrl ? buttonLabel : undefined,
+    buttonUrl: buttonLabel && buttonUrl ? buttonUrl : undefined,
+    clientId: customClientId.length >= 15 ? customClientId : undefined,
   };
 }
 
@@ -133,7 +159,8 @@ export class DiscordRpcService {
 
     try {
       logInternalDebug("Discord.init", { message: "Initializing Discord RPC connection" });
-      await invoke("discord_rpc_init");
+      const customId = getDiscordCustomClientId();
+      await invoke("discord_rpc_init", { clientId: customId || null });
       this.isInitialized = true;
       logInternalDebug("Discord.init.success", {});
     } catch (error) {
@@ -154,7 +181,8 @@ export class DiscordRpcService {
     setDiscordPresenceEnabled(enabled);
     if (enabled) {
       try {
-        await invoke("discord_rpc_init");
+        const customId = getDiscordCustomClientId();
+        await invoke("discord_rpc_init", { clientId: customId || null });
         this.isInitialized = true;
         logInternalDebug("Discord.setEnabled initialized connection", {});
       } catch (error) {
@@ -221,13 +249,19 @@ export class DiscordRpcService {
         title: safeData.title,
         artist: safeData.artist,
         album: safeData.album,
-        artworkUrl: safeData.artworkUrl,
-        songUrl: safeData.songUrl,
-        artistUrl: safeData.artistUrl,
-        albumUrl: safeData.albumUrl,
+        artworkUrl: safeData.artworkUrl ?? null,
+        smallImageUrl: safeData.smallImageUrl ?? null,
+        songUrl: safeData.songUrl ?? null,
+        artistUrl: safeData.artistUrl ?? null,
+        albumUrl: safeData.albumUrl ?? null,
         duration: safeData.duration,
         currentTime: safeData.currentTime,
         isPlaying: safeData.isPlaying,
+        statusDisplayType: safeData.statusDisplayType ?? 1,
+        showTimestamps: safeData.showTimestamps ?? true,
+        buttonLabel: safeData.buttonLabel ?? null,
+        buttonUrl: safeData.buttonUrl ?? null,
+        clientId: safeData.clientId ?? null,
       });
 
       this.lastSentKey = nextKey;
@@ -299,6 +333,27 @@ export class DiscordRpcService {
     this.lastSentKey = null;
     this.lastSentCurrentTime = 0;
     this.lastSentWallClock = 0;
+  }
+
+  /**
+   * Re-evaluates settings against the last active track and pushes an immediate update.
+   */
+  static async refreshFromSettings(): Promise<void> {
+    if (!this.isEnabled) {
+      await this.clearPresence();
+      return;
+    }
+    if (!this.currentTrackData) return;
+    const base = {
+      ...this.currentTrackData,
+      statusDisplayType: undefined,
+      showTimestamps: undefined,
+      buttonLabel: this.currentTrackData.buttonLabel ?? "Listen in OpenTune",
+      buttonUrl: this.currentTrackData.buttonUrl ?? this.currentTrackData.songUrl,
+      clientId: undefined,
+    };
+    this.resetLastSentKey();
+    await this.updatePresence(base);
   }
 
   /**

@@ -1,5 +1,10 @@
 import type { SearchResults } from "../datasource/types";
 import {
+  dedupeAndRankAlbums,
+  dedupeAndRankTracks,
+  rankPlaylists,
+} from "../datasource/searchRanking";
+import {
   deduplicateArtists,
   normTranslit,
   parseSubscriberCount,
@@ -346,51 +351,26 @@ export function reRankSearchResults(
   const reRankedArtists = scoredArtists.map((item) => item.artist);
 
   // Top preferred artist for track and album prioritization
-  const topPreferredArtistName = reRankedArtists[0]?.name ? simplifyText(reRankedArtists[0].name) : "";
+  const topPreferredArtistName = reRankedArtists[0]?.name ? normTranslit(reRankedArtists[0].name) || simplifyText(reRankedArtists[0].name) : "";
+  const rankOptions = {
+    preferredArtistSimp: topPreferredArtistName,
+    followedArtists: followedSet,
+    playedArtistCounts: playedCounts,
+  };
 
-  // 2. Re-rank Tracks (boost tracks by preferred artist or listened artist)
-  const scoredTracks = results.tracks.map((track, originalIndex) => {
-    let trackScore = 1000 - originalIndex;
-    const trackArtistSimplified = simplifyText(track.artist || "");
+  // 2. Re-rank Tracks using title/token relevance, studio audio preference, dedupe, and user affinity
+  const reRankedTracks = dedupeAndRankTracks(results.tracks || [], cleanQuery, rankOptions);
 
-    if (topPreferredArtistName && trackArtistSimplified === topPreferredArtistName) {
-      trackScore += 500;
-    } else if (topPreferredArtistName && trackArtistSimplified.includes(topPreferredArtistName)) {
-      trackScore += 300;
-    }
+  // 3. Re-rank Albums using title/token relevance, dedupe, and user affinity
+  const reRankedAlbums = dedupeAndRankAlbums(results.albums || [], cleanQuery, rankOptions);
 
-    if (followedSet.has(trackArtistSimplified)) {
-      trackScore += 200;
-    }
-    if (playedCounts.has(trackArtistSimplified)) {
-      trackScore += (playedCounts.get(trackArtistSimplified) || 0) * 20;
-    }
-
-    return { track, score: trackScore };
-  });
-  scoredTracks.sort((a, b) => b.score - a.score);
-  const reRankedTracks = scoredTracks.map((item) => item.track);
-
-  // 3. Re-rank Albums
-  const scoredAlbums = results.albums.map((album, originalIndex) => {
-    let albumScore = 1000 - originalIndex;
-    const albumArtistSimplified = simplifyText(album.artist || "");
-
-    if (topPreferredArtistName && albumArtistSimplified === topPreferredArtistName) {
-      albumScore += 500;
-    } else if (followedSet.has(albumArtistSimplified)) {
-      albumScore += 200;
-    }
-
-    return { album, score: albumScore };
-  });
-  scoredAlbums.sort((a, b) => b.score - a.score);
-  const reRankedAlbums = scoredAlbums.map((item) => item.album);
+  // 4. Re-rank Playlists
+  const reRankedPlaylists = rankPlaylists(results.playlists || [], cleanQuery);
 
   return {
     artists: reRankedArtists,
     tracks: reRankedTracks,
     albums: reRankedAlbums,
-    playlists: results.playlists,
+    playlists: reRankedPlaylists,
   };
 }

@@ -83,6 +83,23 @@ export function setLyricsOffset(trackId: string, seconds: number): void {
   for (const listener of listeners) listener();
 }
 
+/** Millisecond-accurate offset setter used by the Liner 1:1 sync control popover (-0.1s / +0.1s / ms). */
+export function setLyricsOffsetExact(trackId: string, seconds: number): void {
+  if (!Number.isFinite(seconds)) return;
+  const clamped = Math.min(MAX_OFFSET_SEC, Math.max(-MAX_OFFSET_SEC, seconds));
+  const value = Math.round(clamped * 1000) / 1000;
+  const next = { ...readAll() };
+  if (Math.abs(value) < 0.001) delete next[trackId];
+  else next[trackId] = value;
+
+  cache = pruneOffsets(next);
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(cache));
+  } catch {}
+  void setAppSetting(STORAGE_KEY, cache);
+  for (const listener of listeners) listener();
+}
+
 export async function hydrateLyricsOffset(): Promise<void> {
   const stored = await getAppSetting<unknown>(STORAGE_KEY);
   if (stored && typeof stored === "object" && !Array.isArray(stored)) {

@@ -22,6 +22,7 @@ import { shouldStartPageSearch } from "./pageSearchKeyboard";
 import { AlbumCard } from "../components/AlbumCard";
 import { TrackArtwork } from "../components/TrackArtwork";
 import { SpotifyService, type SpotifyAlbumMetadata, useSpotifyArtistAvatar } from "../../services/SpotifyService";
+import { buildOpenTuneAlbumWebUrl } from "../../datasource/youtube/links";
 
 function formatDuration(totalSec?: number, fallbackDuration?: string): string {
   if (typeof totalSec === "number" && !isNaN(totalSec) && totalSec > 0) {
@@ -578,8 +579,11 @@ export function AlbumView({
   const copyAlbumShareLink = async () => {
     if (!album) return;
     try {
+      const id = album.playlistId || album.id;
       let shareUrl: string | null = null;
-      if (album.id.startsWith("spotify:album:")) {
+      if (id && !id.startsWith("spotify:")) {
+        shareUrl = buildOpenTuneAlbumWebUrl(id);
+      } else if (album.id.startsWith("spotify:album:")) {
         shareUrl = `https://open.spotify.com/album/${album.id.replace("spotify:album:", "")}`;
       } else if (album.id.startsWith("spotify:")) {
         shareUrl = `https://open.spotify.com/album/${album.id.replace("spotify:", "")}`;
@@ -588,15 +592,10 @@ export function AlbumView({
         shareUrl = await SpotifyService.searchAlbumUrl(album.title, album.artist).catch(() => null);
       }
       if (!shareUrl) {
-        const id = album.playlistId || album.id;
-        if (id.startsWith("MPREb_") || id.startsWith("FEmusic_library_album_")) {
-          shareUrl = `https://music.youtube.com/browse/${encodeURIComponent(id)}`;
-        } else {
-          shareUrl = `https://music.youtube.com/playlist?list=${encodeURIComponent(id)}`;
-        }
+        shareUrl = buildOpenTuneAlbumWebUrl(id);
       }
       await navigator.clipboard.writeText(shareUrl);
-      setToast("Album link copied to clipboard");
+      setToast("OpenTune album link copied");
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
       toastTimerRef.current = window.setTimeout(() => setToast(null), 3000);
     } catch {

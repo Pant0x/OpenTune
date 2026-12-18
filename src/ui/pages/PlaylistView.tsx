@@ -20,7 +20,8 @@ import { useTrackSelection } from "../hooks/useTrackSelection";
 import { queueDownloads, useOfflineState } from "../../player/offlineStore";
 import { usePlaylistContextMenu } from "../components/PlaylistContextMenu";
 import { formatCollectionMeta, MediaHeader } from "../components/MediaHeader";
-import { isLikedSongsId, likedSongsCover } from "../likedSongsArtwork";
+import { isLikedSongsId } from "../likedSongsArtwork";
+import { CollectionIconTile } from "../components/CollectionIconTile";
 import { TrackListSkeleton } from "../components/Skeleton";
 import { TrackRow } from "../components/TrackRow";
 import { TrackArtwork } from "../components/TrackArtwork";
@@ -1031,13 +1032,13 @@ export function PlaylistView({ playlist, playerController, libraryController, on
           artworkUrl={effectiveArtwork ?? (dynamicPlaylistArtworks.length > 0 ? dynamicPlaylistArtworks[0] : playlist.artworkUrl)}
           artworkVariant="playlist"
           artworkSlot={isLikedSongs ? (
-            <img
-              className="size-44 shrink-0 rounded-2xl object-cover shadow-2xl ring-1 ring-white/10"
-              src={likedSongsCover}
-              alt=""
+            <CollectionIconTile
+              variant="liked"
+              sizeClass="size-44 rounded-2xl shadow-2xl"
+              iconSize={64}
             />
           ) : effectiveArtwork ? (
-            <div className="group relative size-44 shrink-0 overflow-hidden rounded-xl shadow-2xl ring-1 ring-white/10">
+            <div className="group relative size-44 shrink-0 overflow-hidden rounded-xl shadow-2xl">
               <TrackArtwork
                 artworkUrl={effectiveArtwork}
                 size={400}
@@ -1061,7 +1062,7 @@ export function PlaylistView({ playlist, playerController, libraryController, on
               )}
             </div>
           ) : dynamicPlaylistArtworks.length >= 4 ? (
-            <div className="group relative size-44 shrink-0 overflow-hidden rounded-xl shadow-2xl ring-1 ring-white/10">
+            <div className="group relative size-44 shrink-0 overflow-hidden rounded-xl shadow-2xl">
               <div className="size-full grid grid-cols-2 grid-rows-2 bg-neutral-900 transition-transform duration-200 group-hover:scale-105">
                 {dynamicPlaylistArtworks.slice(0, 4).map((art, idx) => (
                   <TrackArtwork
@@ -1091,7 +1092,7 @@ export function PlaylistView({ playlist, playerController, libraryController, on
               )}
             </div>
           ) : dynamicPlaylistArtworks.length > 0 ? (
-            <div className="group relative size-44 shrink-0 overflow-hidden rounded-xl shadow-2xl ring-1 ring-white/10">
+            <div className="group relative size-44 shrink-0 overflow-hidden rounded-xl shadow-2xl">
               <TrackArtwork
                 artworkUrl={dynamicPlaylistArtworks[0]}
                 size={400}

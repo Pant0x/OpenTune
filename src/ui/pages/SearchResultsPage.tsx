@@ -1,7 +1,19 @@
-import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, type MouseEvent as ReactMouseEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { motion } from "motion/react";
 import { cn } from "@/lib/utils";
 import { MusicVisualizer, SpinnerSteps } from "@/components/motion/loader";
-import { PauseIcon, PlayActiveIcon, PlayIcon, SearchIcon } from "@/ui/icons";
+import {
+  MenuDotsIcon,
+  MusicNote2Icon,
+  PauseIcon,
+  PlayIcon,
+  PlaylistMinimalisticIcon,
+  SearchIcon,
+  UserRoundedIcon,
+  VinylIcon,
+  Widget5Icon,
+} from "@/ui/icons";
+import { ExplicitBadge, TrackSourceBadge } from "../components/TrackMetaBadges";
 import type {
   Album,
   Artist,
@@ -32,19 +44,127 @@ type SelectableItem =
   | { kind: "album"; album: Album }
   | { kind: "playlist"; playlist: Playlist };
 
-type SearchScope = "all" | "songs" | "videos" | "podcasts" | "artists" | "albums" | "playlists";
+type SearchScope = "all" | "songs" | "artists" | "albums" | "playlists";
 
-const SCOPES: Array<{ label: string; value: SearchScope; category?: SearchCategory }> = [
-  { label: "All", value: "all" },
-  { label: "Songs", value: "songs", category: "song" },
-  { label: "Videos", value: "videos", category: "video" },
-  { label: "Podcasts", value: "podcasts" },
-  { label: "Artists", value: "artists", category: "artist" },
-  { label: "Albums", value: "albums", category: "album" },
-  { label: "Playlists", value: "playlists", category: "playlist" },
+const SCOPES: Array<{
+  label: string;
+  value: SearchScope;
+  category?: SearchCategory;
+  Icon: typeof Widget5Icon;
+}> = [
+  { label: "All", value: "all", Icon: Widget5Icon },
+  { label: "Songs", value: "songs", category: "song", Icon: MusicNote2Icon },
+  { label: "Artists", value: "artists", category: "artist", Icon: UserRoundedIcon },
+  { label: "Albums", value: "albums", category: "album", Icon: VinylIcon },
+  { label: "Playlists", value: "playlists", category: "playlist", Icon: PlaylistMinimalisticIcon },
 ];
 
-const REMIX_OR_VIDEO_REGEX = /\b(remix|remixes|mix|live|acoustic|cover|instrumental|edit|bootleg|flip|vip|slowed|reverb|official video|music video|lyric video|visualizer|video)\b/i;
+function SearchTrackRow({
+  track,
+  displayIndex,
+  flatIndex,
+  isTrackCurrent,
+  isTrackPlaying,
+  selectedClass,
+  enterStyle,
+  onPlay,
+  onContextMenu,
+  onMouseEnter,
+}: {
+  track: Track;
+  displayIndex: number;
+  flatIndex: number;
+  isTrackCurrent: boolean;
+  isTrackPlaying: boolean;
+  selectedClass?: string;
+  enterStyle?: CSSProperties;
+  onPlay: (track: Track) => void;
+  onContextMenu: (e: ReactMouseEvent<HTMLElement>, track: Track) => void;
+  onMouseEnter: (index: number) => void;
+}) {
+  const art = track.artworkUrl || (track.id ? getVideoArtworkFallback(track.id) : undefined);
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      data-selectable-index={flatIndex}
+      className={cn(
+        "group/row flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring cursor-pointer",
+        isTrackCurrent && "bg-white/[0.08]",
+        selectedClass,
+      )}
+      style={enterStyle}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        onContextMenu(event, track);
+      }}
+      onClick={() => onPlay(track)}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          onPlay(track);
+        }
+      }}
+      onMouseEnter={() => onMouseEnter(flatIndex)}
+    >
+      <span className="w-5 shrink-0 text-right text-xs tabular-nums text-muted-foreground flex items-center justify-end">
+        {isTrackCurrent ? (
+          isTrackPlaying ? (
+            <MusicVisualizer
+              bars={4}
+              className="[--music-gap:2px] [--music-height:13px] [--music-width:17px]"
+            />
+          ) : (
+            <PlayIcon size={14} className="text-primary fill-primary" />
+          )
+        ) : (
+          <span className="group-hover/row:hidden">{displayIndex + 1}</span>
+        )}
+        {!isTrackCurrent && (
+          <PlayIcon size={14} className="hidden text-foreground fill-foreground group-hover/row:block" />
+        )}
+      </span>
+      <TrackArtwork
+        className="size-10 shrink-0 rounded-lg object-cover"
+        size={40}
+        preferProxy
+        artworkUrl={art}
+        iconSize={18}
+      />
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <strong
+            className={cn(
+              "truncate text-[14px] font-medium transition-colors",
+              isTrackCurrent ? "text-primary" : "text-foreground group-hover/row:text-primary",
+            )}
+          >
+            {track.title}
+          </strong>
+          <TrackSourceBadge track={track} />
+        </div>
+        <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground [&_span]:truncate">
+          {track.isExplicit && <ExplicitBadge className="size-[13px] text-[9px]" />}
+          <ArtistLinks artists={track.artists} fallback={track.artist} />
+        </div>
+      </div>
+      <span className="text-xs tabular-nums text-muted-foreground pr-1">
+        {track.duration || ""}
+      </span>
+      <button
+        type="button"
+        aria-label="Track options"
+        onClick={(e) => {
+          e.stopPropagation();
+          onContextMenu(e, track);
+        }}
+        className="shrink-0 rounded-lg p-1 text-muted-foreground opacity-50 hover:opacity-100 hover:bg-white/10 hover:text-foreground transition-all cursor-pointer"
+      >
+        <MenuDotsIcon size={16} />
+      </button>
+    </div>
+  );
+}
 
 function SearchLoadingSpinner() {
   return (
@@ -120,25 +240,6 @@ export function SearchResultsPage({
   const [isDeepLoading, setIsDeepLoading] = useState(false);
 
   useEffect(() => {
-    if (scope === "podcasts") {
-      let active = true;
-      setDeepResults(null);
-      setIsDeepLoading(true);
-      void libraryController.searchCategory(`${query} podcast`, "song")
-        .then((fetched) => {
-          if (active) setDeepResults(fetched);
-        })
-        .catch(() => {
-          if (active) setDeepResults(null);
-        })
-        .finally(() => {
-          if (active) setIsDeepLoading(false);
-        });
-      return () => {
-        active = false;
-      };
-    }
-
     const category = SCOPES.find((item) => item.value === scope)?.category;
     if (!category) {
       setDeepResults(null);
@@ -177,7 +278,7 @@ export function SearchResultsPage({
 
     const narrowed: SearchResults = {
       artists: scope === "artists" ? source.artists : [],
-      tracks: (scope === "songs" || scope === "videos" || scope === "podcasts") ? source.tracks : [],
+      tracks: scope === "songs" ? source.tracks : [],
       albums: scope === "albums" ? source.albums : [],
       playlists: scope === "playlists" ? source.playlists : [],
     };
@@ -186,7 +287,7 @@ export function SearchResultsPage({
     return total > 0 || !deepResults ? narrowed : {
       ...EMPTY_RESULTS,
       artists: scope === "artists" ? source.artists : [],
-      tracks: (scope === "songs" || scope === "videos" || scope === "podcasts") ? source.tracks : [],
+      tracks: scope === "songs" ? source.tracks : [],
       albums: scope === "albums" ? source.albums : [],
       playlists: scope === "playlists" ? source.playlists : [],
     };
@@ -226,8 +327,8 @@ export function SearchResultsPage({
   const playTrack = useCallback((track: Track) => {
     recordSearchSelection(query, { id: track.id, title: track.title, artist: track.artist });
     if (onPlayTrack) void onPlayTrack(track);
-    else void playerController.playTrackById(track.id, scopedResults.tracks, true);
-  }, [onPlayTrack, playerController, query, scopedResults.tracks]);
+    else void playerController.playTrackById(track.id, [track], true);
+  }, [onPlayTrack, playerController, query]);
 
   const handlePlayArtist = useCallback(async (artist: Artist) => {
     recordSearchSelection(query, { id: artist.id, name: artist.name });
@@ -268,10 +369,6 @@ export function SearchResultsPage({
       setIsPlayingArtist(false);
     }
   }, [currentTrack?.artist, currentTrack?.artists, libraryController, playerController, query, scopedResults.tracks]);
-
-  const playVideoTrack = useCallback((track: Track) => {
-    playTrack(track);
-  }, [playTrack]);
 
   const flatItems = useMemo(
     () => buildFlatItems(scopedResults, songsFirst),
@@ -415,32 +512,37 @@ export function SearchResultsPage({
     }).slice(0, 5);
   }, [scopedResults.artists, scope, topResult]);
 
-  const videoAndRemixTracks = useMemo(() => {
-    return scopedResults.tracks.filter((track) => {
-      return REMIX_OR_VIDEO_REGEX.test(track.title) || (track as any).isVideo;
-    }).slice(0, 6);
-  }, [scopedResults.tracks]);
-
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          {SCOPES.map((item) => (
-            <button
-              key={item.value}
-              type="button"
-              className={cn(
-                "rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all duration-200 cursor-pointer",
-                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                scope === item.value
-                  ? "bg-foreground text-background shadow-md"
-                  : "bg-white/[0.06] text-muted-foreground hover:bg-white/[0.1] hover:text-foreground",
-              )}
-              onClick={() => setScope(item.value)}
-            >
-              {item.label}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {SCOPES.map(({ label, value, Icon }) => {
+            const active = scope === value;
+            return (
+              <button
+                key={value}
+                type="button"
+                className={cn(
+                  "relative inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer",
+                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  active
+                    ? "text-foreground"
+                    : "text-muted-foreground hover:text-foreground hover:bg-white/[0.05]",
+                )}
+                onClick={() => setScope(value)}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="search-page-scope-pill"
+                    transition={{ type: "spring", stiffness: 450, damping: 34 }}
+                    className="absolute inset-0 rounded-xl bg-white/[0.11] border border-white/15 shadow-sm"
+                  />
+                )}
+                <Icon size={14} className="relative z-10 shrink-0" />
+                <span className="relative z-10">{label}</span>
+              </button>
+            );
+          })}
         </div>
 
         {suggestions.length > 0 && (
@@ -505,20 +607,24 @@ export function SearchResultsPage({
                         variant={topResult.kind}
                       />
                       <div className="flex flex-col gap-1.5 min-w-0">
-                        <span className={cn(
-                          "text-white tracking-tight truncate line-clamp-1",
-                          topResult.kind === "artist" ? "text-2xl font-black" : "text-xl font-bold"
-                        )}>
-                          {topResult.kind === "artist" ? topResult.item.name : topResult.item.title}
-                        </span>
-                        <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-muted-foreground">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className={cn(
+                            "text-foreground tracking-tight truncate line-clamp-1",
+                            topResult.kind === "artist" ? "text-2xl font-bold" : "text-lg font-bold"
+                          )}>
+                            {topResult.kind === "artist" ? topResult.item.name : topResult.item.title}
+                          </span>
+                          {topResult.kind === "track" && <TrackSourceBadge track={topResult.item} />}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-muted-foreground">
                           {topResult.kind === "track" && (
                             <>
+                              {topResult.item.isExplicit && <ExplicitBadge className="size-[13px] text-[9px]" />}
                               <ArtistLinks artists={topResult.item.artists} fallback={topResult.item.artist} />
                               <span>•</span>
                             </>
                           )}
-                          <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-white">
+                          <span className="rounded-md bg-white/[0.09] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-foreground/85">
                             {topResult.kind === "artist" ? (topResult.item.isCreator ? "Channel" : "Artist") : topResult.kind === "track" ? "Song" : "Album"}
                           </span>
                           {topResult.kind === "artist" && (
@@ -597,67 +703,26 @@ export function SearchResultsPage({
                       </button>
                     )}
                   </div>
-                  <div className="flex flex-col gap-1">
-                    {scopedResults.tracks.slice(0, 10).map((track, displayIndex) => {
+                  <div className="flex flex-col gap-0.5">
+                    {scopedResults.tracks.slice(0, 8).map((track, displayIndex) => {
                       const index = flatItems.findIndex(
                         (item) => item.kind === "track" && item.track.id === track.id,
                       );
-                      const art = track.artworkUrl || (track.id ? getVideoArtworkFallback(track.id) : undefined);
                       const isTrackCurrent = currentTrackId === track.id;
-                      const isTrackPlaying = isTrackCurrent && isPlaying;
                       return (
-                        <button
+                        <SearchTrackRow
                           key={track.id}
-                          type="button"
-                          data-selectable-index={index}
-                          className={cn(
-                            "group/row flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring cursor-pointer",
-                            isTrackCurrent && "bg-white/[0.08]",
-                            selected(index)
-                          )}
-                          style={enterStyle(index)}
-                          onContextMenu={(event) => openTrackMenu(event, track)}
-                          onClick={() => playTrack(track)}
-                          onMouseEnter={() => handleMouseEnter(index)}
-                        >
-                          <span className="w-5 shrink-0 text-right text-xs tabular-nums text-muted-foreground flex items-center justify-end">
-                            {isTrackCurrent ? (
-                              isTrackPlaying ? (
-                                <MusicVisualizer
-                                  bars={4}
-                                  className="[--music-gap:2px] [--music-height:13px] [--music-width:17px]"
-                                />
-                              ) : (
-                                <PlayActiveIcon size={14} className="text-primary" />
-                              )
-                            ) : (
-                              <span>{displayIndex + 1}</span>
-                            )}
-                          </span>
-                          <TrackArtwork
-                            className="size-10 shrink-0 rounded-lg object-cover"
-                            size={40}
-                            preferProxy
-                            artworkUrl={art}
-                            iconSize={20}
-                          />
-                          <span className="flex min-w-0 flex-1 flex-col [&_span]:truncate [&_span]:text-xs [&_span]:text-muted-foreground [&_strong]:truncate [&_strong]:text-sm [&_strong]:font-medium">
-                            <strong className={cn(
-                              "transition-colors",
-                              isTrackCurrent ? "text-primary" : "text-white group-hover/row:text-primary"
-                            )}>
-                              {track.title}
-                            </strong>
-                            <ArtistLinks artists={track.artists} fallback={track.artist} />
-                          </span>
-                          <span className="text-xs tabular-nums text-muted-foreground pr-2">
-                            {track.duration || ""}
-                          </span>
-                          <PlayActiveIcon size={16} className={cn(
-                            "transition-colors",
-                            isTrackCurrent ? "text-primary" : "text-muted-foreground group-hover/row:text-white"
-                          )} />
-                        </button>
+                          track={track}
+                          displayIndex={displayIndex}
+                          flatIndex={index}
+                          isTrackCurrent={isTrackCurrent}
+                          isTrackPlaying={isTrackCurrent && isPlaying}
+                          selectedClass={selected(index)}
+                          enterStyle={enterStyle(index)}
+                          onPlay={playTrack}
+                          onContextMenu={openTrackMenu}
+                          onMouseEnter={handleMouseEnter}
+                        />
                       );
                     })}
                   </div>
@@ -669,183 +734,26 @@ export function SearchResultsPage({
           {scope === "songs" && scopedResults.tracks.length > 0 && (
             <section className="flex flex-col gap-3">
               <h2 className="text-xl font-bold tracking-tight text-foreground">Songs</h2>
-              <div className="flex flex-col gap-1">
+              <div className="flex flex-col gap-0.5">
                 {scopedResults.tracks.map((track, displayIndex) => {
                   const index = flatItems.findIndex(
                     (item) => item.kind === "track" && item.track.id === track.id,
                   );
-                  const art = track.artworkUrl || (track.id ? getVideoArtworkFallback(track.id) : undefined);
                   const isTrackCurrent = currentTrackId === track.id;
-                  const isTrackPlaying = isTrackCurrent && isPlaying;
                   return (
-                    <button
+                    <SearchTrackRow
                       key={track.id}
-                      type="button"
-                      data-selectable-index={index}
-                      className={cn(
-                        "group/row flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring cursor-pointer",
-                        isTrackCurrent && "bg-white/[0.08]",
-                        selected(index)
-                      )}
-                      style={enterStyle(index)}
-                      onContextMenu={(event) => openTrackMenu(event, track)}
-                      onClick={() => playTrack(track)}
-                      onMouseEnter={() => handleMouseEnter(index)}
-                    >
-                      <span className="w-5 shrink-0 text-right text-xs tabular-nums text-muted-foreground flex items-center justify-end">
-                        {isTrackCurrent ? (
-                          isTrackPlaying ? (
-                            <MusicVisualizer
-                              bars={4}
-                              className="[--music-gap:2px] [--music-height:13px] [--music-width:17px]"
-                            />
-                          ) : (
-                            <PlayActiveIcon size={14} className="text-primary" />
-                          )
-                        ) : (
-                          <span>{displayIndex + 1}</span>
-                        )}
-                      </span>
-                      <TrackArtwork
-                        className="size-11 shrink-0 rounded-lg object-cover"
-                        size={44}
-                        preferProxy
-                        artworkUrl={art}
-                        iconSize={24}
-                      />
-                      <span className="flex min-w-0 flex-1 flex-col [&_span]:truncate [&_span]:text-xs [&_span]:text-muted-foreground [&_strong]:truncate [&_strong]:text-sm [&_strong]:font-medium">
-                        <strong className={cn(
-                          "transition-colors",
-                          isTrackCurrent ? "text-primary" : "text-white group-hover/row:text-primary"
-                        )}>
-                          {track.title}
-                        </strong>
-                        <ArtistLinks artists={track.artists} fallback={track.artist} />
-                      </span>
-                      <span className="text-xs tabular-nums text-muted-foreground pr-2">
-                        {track.duration || ""}
-                      </span>
-                      <PlayActiveIcon size={18} className={cn(
-                        "transition-colors",
-                        isTrackCurrent ? "text-primary" : "text-muted-foreground group-hover/row:text-white"
-                      )} />
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-          )}
-
-          {scope === "videos" && scopedResults.tracks.length > 0 && (
-            <section className="flex flex-col gap-3">
-              <h2 className="text-xl font-bold tracking-tight text-foreground">Videos & Remixes</h2>
-              <div className="flex flex-col gap-1">
-                {scopedResults.tracks.map((track, displayIndex) => {
-                  const index = flatItems.findIndex(
-                    (item) => item.kind === "track" && item.track.id === track.id,
-                  );
-                  const art = track.artworkUrl || (track.id ? getVideoArtworkFallback(track.id) : undefined);
-                  const isTrackCurrent = currentTrackId === track.id;
-                  const isTrackPlaying = isTrackCurrent && isPlaying;
-                  return (
-                    <button
-                      key={track.id}
-                      type="button"
-                      data-selectable-index={index}
-                      className={cn(
-                        "group/row flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring cursor-pointer",
-                        isTrackCurrent && "bg-white/[0.08]",
-                        selected(index)
-                      )}
-                      style={enterStyle(index)}
-                      onContextMenu={(event) => openTrackMenu(event, track)}
-                      onClick={() => playVideoTrack(track)}
-                      onMouseEnter={() => handleMouseEnter(index)}
-                    >
-                      <span className="w-5 shrink-0 text-right text-xs tabular-nums text-muted-foreground flex items-center justify-end">
-                        {isTrackCurrent ? (
-                          isTrackPlaying ? (
-                            <MusicVisualizer
-                              bars={4}
-                              className="[--music-gap:2px] [--music-height:13px] [--music-width:17px]"
-                            />
-                          ) : (
-                            <PlayActiveIcon size={14} className="text-primary" />
-                          )
-                        ) : (
-                          <span>{displayIndex + 1}</span>
-                        )}
-                      </span>
-                      <TrackArtwork
-                        className="size-11 shrink-0 rounded-lg object-cover"
-                        size={44}
-                        preferProxy
-                        artworkUrl={art}
-                        iconSize={24}
-                      />
-                      <span className="flex min-w-0 flex-1 flex-col [&_span]:truncate [&_span]:text-xs [&_span]:text-muted-foreground [&_strong]:truncate [&_strong]:text-sm [&_strong]:font-medium">
-                        <strong className={cn(
-                          "transition-colors",
-                          isTrackCurrent ? "text-primary" : "text-white group-hover/row:text-primary"
-                        )}>
-                          {track.title}
-                        </strong>
-                        <ArtistLinks artists={track.artists} fallback={track.artist} />
-                      </span>
-                      <span className="text-xs tabular-nums text-muted-foreground pr-2">
-                        {track.duration || ""}
-                      </span>
-                      <PlayActiveIcon size={18} className={cn(
-                        "transition-colors",
-                        isTrackCurrent ? "text-primary" : "text-muted-foreground group-hover/row:text-white"
-                      )} />
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-          )}
-
-          {scope === "podcasts" && scopedResults.tracks.length > 0 && (
-            <section className="flex flex-col gap-3">
-              <h2 className="text-xl font-bold tracking-tight text-foreground">Podcasts & Shows</h2>
-              <div className="flex flex-col gap-1">
-                {scopedResults.tracks.map((track, displayIndex) => {
-                  const index = flatItems.findIndex(
-                    (item) => item.kind === "track" && item.track.id === track.id,
-                  );
-                  const art = track.artworkUrl || (track.id ? getVideoArtworkFallback(track.id) : undefined);
-                  return (
-                    <button
-                      key={track.id}
-                      type="button"
-                      data-selectable-index={index}
-                      className={cn(
-                        "group/row flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring cursor-pointer",
-                        selected(index)
-                      )}
-                      style={enterStyle(index)}
-                      onContextMenu={(event) => openTrackMenu(event, track)}
-                      onClick={() => playTrack(track)}
-                      onMouseEnter={() => handleMouseEnter(index)}
-                    >
-                      <span className="w-5 shrink-0 text-right text-xs tabular-nums text-muted-foreground">{displayIndex + 1}</span>
-                      <TrackArtwork
-                        className="size-11 shrink-0 rounded-lg object-cover"
-                        size={44}
-                        preferProxy
-                        artworkUrl={art}
-                        iconSize={24}
-                      />
-                      <span className="flex min-w-0 flex-1 flex-col [&_span]:truncate [&_span]:text-xs [&_span]:text-muted-foreground [&_strong]:truncate [&_strong]:text-sm [&_strong]:font-medium">
-                        <strong className="text-white group-hover/row:text-primary transition-colors">{track.title}</strong>
-                        <ArtistLinks artists={track.artists} fallback={track.artist} />
-                      </span>
-                      <span className="text-xs tabular-nums text-muted-foreground pr-2">
-                        {track.duration || ""}
-                      </span>
-                      <PlayActiveIcon size={18} className="text-muted-foreground group-hover/row:text-white transition-colors" />
-                    </button>
+                      track={track}
+                      displayIndex={displayIndex}
+                      flatIndex={index}
+                      isTrackCurrent={isTrackCurrent}
+                      isTrackPlaying={isTrackCurrent && isPlaying}
+                      selectedClass={selected(index)}
+                      enterStyle={enterStyle(index)}
+                      onPlay={playTrack}
+                      onContextMenu={openTrackMenu}
+                      onMouseEnter={handleMouseEnter}
+                    />
                   );
                 })}
               </div>
@@ -943,61 +851,6 @@ export function SearchResultsPage({
                         onClick={() => handleOpenAlbum(album)}
                         onContextMenu={(event) => openAlbumMenu(event, album)}
                       />
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          )}
-
-          {scope === "all" && videoAndRemixTracks.length > 0 && (
-            <section className="flex flex-col gap-3">
-              <div className="flex items-center justify-between">
-                <h2 className="text-xl font-bold tracking-tight text-foreground">Videos & Remixes</h2>
-                <button
-                  type="button"
-                  onClick={() => setScope("videos")}
-                  className="text-xs font-semibold text-muted-foreground hover:text-white transition-colors cursor-pointer"
-                >
-                  See all
-                </button>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {videoAndRemixTracks.map((track) => {
-                  const art = track.artworkUrl || (track.id ? getVideoArtworkFallback(track.id) : undefined);
-                  return (
-                    <div
-                      key={track.id}
-                      className="group/video relative flex items-center gap-3 rounded-xl p-2.5 bg-white/[0.03] hover:bg-white/[0.07] border border-white/5 hover:border-white/10 transition-all duration-200 cursor-pointer"
-                      onClick={() => playTrack(track)}
-                      onContextMenu={(e) => openTrackMenu(e, track)}
-                    >
-                      <div className="relative size-14 shrink-0 rounded-lg overflow-hidden bg-black/40">
-                        <TrackArtwork
-                          className="size-full object-cover"
-                          size={56}
-                          preferProxy
-                          artworkUrl={art}
-                          iconSize={24}
-                        />
-                        <div className="absolute inset-0 bg-black/40 opacity-0 group-hover/video:opacity-100 transition-opacity flex items-center justify-center">
-                          <PlayIcon size={20} fill="currentColor" className="text-white ml-0.5" />
-                        </div>
-                      </div>
-                      <div className="flex min-w-0 flex-1 flex-col">
-                        <strong className="text-sm font-semibold text-white group-hover/video:text-primary transition-colors truncate">
-                          {track.title}
-                        </strong>
-                        <div className="flex items-center gap-1.5 text-xs text-muted-foreground truncate">
-                          <span className="truncate">{track.artist}</span>
-                          {track.duration && (
-                            <>
-                              <span>•</span>
-                              <span className="tabular-nums">{track.duration}</span>
-                            </>
-                          )}
-                        </div>
-                      </div>
                     </div>
                   );
                 })}

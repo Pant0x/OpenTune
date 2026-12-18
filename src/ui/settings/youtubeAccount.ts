@@ -6,23 +6,25 @@ import {
 } from "../../internal/durableLocalSetting";
 
 /**
- * What Amber does with the signed-in YouTube account beyond reading the library.
+ * Optional YouTube Music account integration settings.
  *
- * Both default off. Each changes what leaves the machine — one attaches credentials to stream
- * resolution, the other writes to the account's listening history — so each is a decision the
- * listener makes rather than something that starts happening after an update.
+ * Connecting a YouTube Music account is completely optional, and each sync capability
+ * (library/playlists, liked songs, listening history, play reporting, and authenticated
+ * stream resolution) can be turned on or off independently.
  */
 
 const AUTHENTICATED_STREAMING_KEY = "youtube-authenticated-streaming";
 const SCROBBLING_KEY = "youtube-scrobbling";
+const SYNC_LIBRARY_KEY = "youtube-sync-library";
+const SYNC_LIKES_KEY = "youtube-sync-likes";
+const SYNC_HISTORY_KEY = "youtube-sync-history";
 const CHANGE_EVENT = "youtube-account-settings-change";
 
-/*
- * Cached: the streaming flag is read on every track load and the scrobble flag on every
- * progress tick. Neither wants a synchronous localStorage hit in the playback path.
- */
 let cachedAuthenticatedStreaming: boolean | null = null;
 let cachedScrobbling: boolean | null = null;
+let cachedSyncLibrary: boolean | null = null;
+let cachedSyncLikes: boolean | null = null;
+let cachedSyncHistory: boolean | null = null;
 
 function readAuthenticatedStreaming(): boolean {
   if (cachedAuthenticatedStreaming === null) {
@@ -36,6 +38,27 @@ function readScrobbling(): boolean {
     cachedScrobbling = readLocalBooleanSetting(SCROBBLING_KEY, true);
   }
   return cachedScrobbling;
+}
+
+function readSyncLibrary(): boolean {
+  if (cachedSyncLibrary === null) {
+    cachedSyncLibrary = readLocalBooleanSetting(SYNC_LIBRARY_KEY, true);
+  }
+  return cachedSyncLibrary;
+}
+
+function readSyncLikes(): boolean {
+  if (cachedSyncLikes === null) {
+    cachedSyncLikes = readLocalBooleanSetting(SYNC_LIKES_KEY, true);
+  }
+  return cachedSyncLikes;
+}
+
+function readSyncHistory(): boolean {
+  if (cachedSyncHistory === null) {
+    cachedSyncHistory = readLocalBooleanSetting(SYNC_HISTORY_KEY, true);
+  }
+  return cachedSyncHistory;
 }
 
 function subscribe(callback: () => void) {
@@ -52,57 +75,70 @@ if (typeof window !== "undefined") {
   window.addEventListener("storage", () => {
     cachedAuthenticatedStreaming = null;
     cachedScrobbling = null;
+    cachedSyncLibrary = null;
+    cachedSyncLikes = null;
+    cachedSyncHistory = null;
   });
 }
 
-/**
- * Whether *playback* resolves stream URLs with the session attached.
- *
- * Off resolves through the anonymous attested client, which needs a PO token and returns the
- * signed-out format ladder. On puts the authenticated client first — the only session a
- * Premium entitlement could be read from.
- *
- * Downloads never consult this. `resolveDownloadUrl` does not reference it at all, which is
- * the point of it being a separate method rather than a flag on a shared one.
- */
 export function usesAuthenticatedStreaming(): boolean {
   return readAuthenticatedStreaming();
 }
 
-/** Whether finished plays are reported to YouTube Music's own listening history. */
 export function usesYouTubeScrobbling(): boolean {
   return readScrobbling();
 }
 
-/** Independent: signed-in resolution is useful on its own, without reporting anything back. */
+export function usesYouTubeLibrarySync(): boolean {
+  return readSyncLibrary();
+}
+
+export function usesYouTubeLikesSync(): boolean {
+  return readSyncLikes();
+}
+
+export function usesYouTubeHistorySync(): boolean {
+  return readSyncHistory();
+}
+
 export function setAuthenticatedStreaming(enabled: boolean): void {
   cachedAuthenticatedStreaming = enabled;
   writeLocalBooleanSetting(AUTHENTICATED_STREAMING_KEY, enabled, CHANGE_EVENT);
 }
 
-/**
- * Sets this flag and nothing else.
- *
- * It used to also drive `setAuthenticatedStreaming`, which made a setter quietly mutate a
- * second setting — invisible at the call site and wrong for the toolbar shortcut, where the
- * point is to flip one thing. Callers that *want* both now say so; the Settings toggle does,
- * the toolbar button does not.
- *
- * The two are technically independent: the scrobble pings go out through the authenticated
- * music client whatever stream resolution is doing.
- */
 export function setYouTubeScrobbling(enabled: boolean): void {
   cachedScrobbling = enabled;
   writeLocalBooleanSetting(SCROBBLING_KEY, enabled, CHANGE_EVENT);
+}
+
+export function setYouTubeLibrarySync(enabled: boolean): void {
+  cachedSyncLibrary = enabled;
+  writeLocalBooleanSetting(SYNC_LIBRARY_KEY, enabled, CHANGE_EVENT);
+}
+
+export function setYouTubeLikesSync(enabled: boolean): void {
+  cachedSyncLikes = enabled;
+  writeLocalBooleanSetting(SYNC_LIKES_KEY, enabled, CHANGE_EVENT);
+}
+
+export function setYouTubeHistorySync(enabled: boolean): void {
+  cachedSyncHistory = enabled;
+  writeLocalBooleanSetting(SYNC_HISTORY_KEY, enabled, CHANGE_EVENT);
 }
 
 export async function hydrateYouTubeAccountSettings(): Promise<void> {
   await Promise.all([
     hydrateLocalBooleanSetting(AUTHENTICATED_STREAMING_KEY, true, CHANGE_EVENT),
     hydrateLocalBooleanSetting(SCROBBLING_KEY, true, CHANGE_EVENT),
+    hydrateLocalBooleanSetting(SYNC_LIBRARY_KEY, true, CHANGE_EVENT),
+    hydrateLocalBooleanSetting(SYNC_LIKES_KEY, true, CHANGE_EVENT),
+    hydrateLocalBooleanSetting(SYNC_HISTORY_KEY, true, CHANGE_EVENT),
   ]);
   cachedAuthenticatedStreaming = null;
   cachedScrobbling = null;
+  cachedSyncLibrary = null;
+  cachedSyncLikes = null;
+  cachedSyncHistory = null;
   window.dispatchEvent(new Event(CHANGE_EVENT));
 }
 
@@ -112,4 +148,16 @@ export function useAuthenticatedStreaming(): boolean {
 
 export function useYouTubeScrobbling(): boolean {
   return useSyncExternalStore(subscribe, readScrobbling, () => true);
+}
+
+export function useYouTubeLibrarySync(): boolean {
+  return useSyncExternalStore(subscribe, readSyncLibrary, () => true);
+}
+
+export function useYouTubeLikesSync(): boolean {
+  return useSyncExternalStore(subscribe, readSyncLikes, () => true);
+}
+
+export function useYouTubeHistorySync(): boolean {
+  return useSyncExternalStore(subscribe, readSyncHistory, () => true);
 }

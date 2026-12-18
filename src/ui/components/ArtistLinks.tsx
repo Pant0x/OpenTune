@@ -4,12 +4,16 @@ import {
   type MouseEvent,
   type ReactNode,
   useContext,
+  useEffect,
   useMemo,
   useRef,
+  useState,
 } from "react";
 import type { Album, Artist, ArtistReference, Track } from "../../datasource/types";
 import { cn } from "@/lib/utils";
 import { isMacOS } from "../platform";
+import { useSpotifyArtistAvatars } from "../../services/SpotifyService";
+import { SoundCloudService } from "../../services/SoundCloudService";
 
 type NavigateArtist = (artist: Artist, openInNewTab: boolean) => void;
 type NavigateAlbum = (album: Album, openInNewTab?: boolean) => void;
@@ -235,6 +239,117 @@ export function parseTrackArtistsWithFeatures(
   };
 }
 
+export function ArtistAvatarStack({
+  artists,
+  fallback = "",
+  trackTitle,
+  className,
+}: {
+  artists?: ArtistReference[];
+  fallback?: string;
+  trackTitle?: string;
+  className?: string;
+}) {
+  const { mainArtists } = useMemo(
+    () => parseTrackArtistsWithFeatures(trackTitle, fallback, artists),
+    [trackTitle, fallback, artists],
+  );
+  const topArtists = useMemo(() => mainArtists.slice(0, 3), [mainArtists]);
+  const isSoundCloudTrack = useMemo(
+    () => topArtists.some((a) => /^sc_user_/i.test(a.id)),
+    [topArtists],
+  );
+
+  const [scAvatars, setScAvatars] = useState<Record<string, string>>(() => {
+    const initial: Record<string, string> = {};
+    for (const a of topArtists) {
+      const scUrl = /^sc_user_/i.test(a.id)
+        ? a.artworkUrl || SoundCloudService.getCachedUserAvatar(a.id)
+        : undefined;
+      const url = scUrl ?? (!isSoundCloudTrack ? a.artworkUrl : undefined);
+      if (url) initial[a.id || a.name] = url;
+    }
+    return initial;
+  });
+
+  useEffect(() => {
+    const next: Record<string, string> = {};
+    const missingSc: ArtistReference[] = [];
+    for (const a of topArtists) {
+      if (/^sc_user_/i.test(a.id)) {
+        const scUrl = a.artworkUrl || SoundCloudService.getCachedUserAvatar(a.id);
+        if (scUrl) {
+          next[a.id || a.name] = scUrl;
+        } else {
+          missingSc.push(a);
+        }
+      } else if (a.artworkUrl) {
+        next[a.id || a.name] = a.artworkUrl;
+      }
+    }
+    setScAvatars(next);
+    if (missingSc.length === 0) return;
+
+    let active = true;
+    void Promise.all(
+      missingSc.map(async (a) => ({
+        key: a.id || a.name,
+        url: await SoundCloudService.getUserAvatar(a.id, a.name),
+      })),
+    ).then((entries) => {
+      if (!active) return;
+      const merged = { ...next };
+      let changed = false;
+      for (const entry of entries) {
+        if (entry.url) {
+          merged[entry.key] = entry.url;
+          changed = true;
+        }
+      }
+      if (changed) setScAvatars(merged);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [topArtists]);
+
+  const spotifyLookupNames = useMemo(() => {
+    if (isSoundCloudTrack) return [];
+    return topArtists
+      .filter((a) => !(a.artworkUrl || scAvatars[a.id || a.name]))
+      .map((a) => a.name)
+      .filter(Boolean);
+  }, [isSoundCloudTrack, topArtists, scAvatars]);
+
+  const spotifyAvatars = useSpotifyArtistAvatars(spotifyLookupNames);
+  const avatars = useMemo(() => {
+    const direct = topArtists
+      .map((a) => a.artworkUrl || scAvatars[a.id || a.name])
+      .filter((url): url is string => Boolean(url));
+    if (isSoundCloudTrack) return direct;
+    return [...direct, ...spotifyAvatars].slice(0, 3);
+  }, [topArtists, scAvatars, isSoundCloudTrack, spotifyAvatars]);
+
+  if (avatars.length === 0) return null;
+
+  return (
+    <span className={cn("inline-flex shrink-0 items-center -space-x-1.5", className)}>
+      {avatars.map((url, idx) => (
+        <img
+          key={`${url}:${idx}`}
+          src={url}
+          alt=""
+          referrerPolicy="no-referrer"
+          style={{ zIndex: avatars.length - idx }}
+          className="relative size-4 shrink-0 rounded-full object-cover ring-1 ring-black/70"
+          loading="eager"
+        />
+      ))}
+    </span>
+  );
+}
+
 export function ArtistLinks({
   artists,
   fallback = "",
@@ -283,7 +398,7 @@ export function ArtistLinks({
           </span>
         ) : (
           <span
-            className="cursor-pointer rounded-sm text-inherit no-underline transition-all hover:text-foreground hover:drop-shadow-[0_0_8px_rgba(255,255,255,0.7)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="cursor-pointer rounded-sm text-inherit no-underline transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             role="link"
             tabIndex={0}
             onPointerDown={(event) => event.stopPropagation()}

@@ -86,6 +86,10 @@ APK/
 # Build outputs & caches
 target/
 src-tauri/target/
+src-tauri/gen/
+src-tauri/cmake/
+V2/
+V3/
 
 # Raw source assets, designs & mockups
 assets/New Logo/

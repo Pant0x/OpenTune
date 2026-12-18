@@ -1,21 +1,11 @@
-import { useRef, useState, useSyncExternalStore } from "react";
+import { useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { invoke } from "@tauri-apps/api/core";
 import { cn } from "@/lib/utils";
 import { Tooltip } from "@/components/motion/tooltip";
 import { FriendActivityIcon, LoginIcon, RefreshIcon, SettingsIcon, UserIcon } from "@/ui/icons";
-import { logInternalError, logInternalInfo, logInternalWarn } from "../../internal/logging";
+import { logInternalError } from "../../internal/logging";
 import { isTauriEnvironment } from "../../lib/oauthService";
-import {
-  isLinux,
-  isTilingWindowManager,
-  subscribeTilingWindowManager,
-} from "../platform";
-import {
-  useForceWindowControls,
-  useNativeWindowControls,
-  useWindowsStyleWindowControls,
-} from "../settings/windowControls";
+import { useShowCustomWindowControls, WindowControlsButtons } from "./WindowControlsButtons";
 import { libraryController, useLibraryState } from "../../player/playerStore";
 import { AccountAvatar, AccountSwitcher, GoogleAccountSwitcher } from "./AccountSwitcher";
 import { DownloadsPanel } from "./DownloadsPanel";
@@ -25,9 +15,9 @@ import { useToolbarItemVisible } from "../settings/toolbarItems";
 import { AuthModal } from "./AuthModal";
 import { useAuthProfile } from "../../lib/authProfile";
 import { usePlayerUIState, playerUIStore } from "../stores/playerUIStore";
-import openTuneText from "../../../assets/img/opentune-text.png";
 import { SearchBar } from "./SearchBar";
 import type { Playlist } from "../../datasource/types";
+import { useT } from "../settings/i18n";
 
 interface TitleBarProps {
   sidebarWidth: number;
@@ -49,10 +39,6 @@ interface TitleBarProps {
 
 const ACCOUNT_PANEL_ITEM =
   "flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left text-sm text-foreground transition-colors hover:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
-
-/** macOS-style traffic lights vs Windows-style square controls. */
-const WINDOW_BUTTON_BASE =
-  "flex items-center justify-center text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 export function TitleBar({
   sidebarWidth: _sidebarWidth,
@@ -84,21 +70,7 @@ export function TitleBar({
   const hasUserAccount = Boolean(cloudProfile || isSignedIn);
   const [isAccountPanelOpen, setIsAccountPanelOpen] = useState(false);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
-  const nativeWindowControls = useNativeWindowControls();
-  const windowsStyleWindowControls = useWindowsStyleWindowControls();
-  const forceWindowControls = useForceWindowControls();
-  // On Linux, window management belongs to the compositor. Tiling compositors (niri, sway,
-  // hyprland, …) have no minimize at all and draw nothing, so app buttons would be dead
-  // weight; desktops like GNOME/KDE get the custom buttons so close/minimize stay reachable.
-  // "Show window controls" in settings overrides this for anyone who wants the buttons anyway.
-  const tilingWindowManager = useSyncExternalStore(
-    subscribeTilingWindowManager,
-    isTilingWindowManager,
-    () => false,
-  );
-  const showCustomWindowControls = isTauriEnvironment()
-    && !nativeWindowControls
-    && (!isLinux || !tilingWindowManager || forceWindowControls);
+  const showCustomWindowControls = useShowCustomWindowControls();
   const notificationsVisible = useToolbarItemVisible("notifications");
   const friendActivityVisible = useToolbarItemVisible("friendActivity");
   const downloadsVisible = useToolbarItemVisible("downloads");
@@ -108,6 +80,7 @@ export function TitleBar({
     startY: number;
   } | null>(null);
   const suppressHomeClickRef = useRef(false);
+  const t = useT();
 
   const handleAuthSuccess = () => {
     setIsAuthModalOpen(false);
@@ -121,39 +94,6 @@ export function TitleBar({
       await appWindow.startDragging();
     } catch (error) {
       logInternalError("TitleBar.startWindowDrag failed", error);
-    }
-  };
-
-  const handleMinimize = async () => {
-    if (!appWindow) return;
-    try {
-      if (await appWindow.isFullscreen()) {
-        await appWindow.setFullscreen(false);
-        await new Promise((resolve) => window.setTimeout(resolve, 250));
-      }
-
-      await appWindow.minimize();
-    } catch (error) {
-      logInternalError("TitleBar.minimize failed", error);
-    }
-  };
-
-  const handleToggleMaximize = async () => {
-    if (!appWindow) return;
-    try {
-      const isMax = await appWindow.isMaximized();
-      if (isMax) {
-        await appWindow.unmaximize();
-      } else {
-        await appWindow.maximize();
-      }
-    } catch (error) {
-      logInternalError("TitleBar.maximize failed", error);
-      try {
-        await appWindow.toggleMaximize();
-      } catch (fallbackError) {
-        logInternalError("TitleBar.toggleMaximize fallback failed", fallbackError);
-      }
     }
   };
 
@@ -207,11 +147,10 @@ export function TitleBar({
         aria-label="OpenTune Home"
         aria-current={isHomeActive ? "page" : undefined}
       >
-        <img
-          className="h-5 w-auto object-contain select-none transition-opacity group-hover:opacity-85 translate-y-1"
-          src={openTuneText}
-          alt="OpenTune"
-        />
+        <span className="font-black tracking-[0.07em] uppercase text-[20px] leading-none select-none flex items-center transition-opacity group-hover:opacity-85">
+          <span className="text-foreground">OPEN</span>
+          <span className="text-primary transition-colors">TUNE</span>
+        </span>
       </button>
 
       <div
@@ -258,15 +197,15 @@ export function TitleBar({
               className="flex items-center gap-1.5 rounded-full bg-primary/20 hover:bg-primary/30 text-primary border border-primary/40 px-2.5 py-1 text-xs font-semibold transition cursor-pointer shadow-sm"
             >
               <RefreshIcon size={13} className="text-primary" />
-              <span>Update</span>
+              <span>{t("title.update")}</span>
             </button>
           </Tooltip>
         )}
         {friendActivityVisible && (
-          <Tooltip side="bottom" content="Friend Activity">
+          <Tooltip side="bottom" content={t("title.friendActivity")}>
             <button
               type="button"
-              aria-label="Friend Activity"
+              aria-label={t("title.friendActivity")}
               aria-pressed={playerUIState.isListeningActivityOpen}
               onClick={() => playerUIStore.toggleListeningActivity()}
               className={cn(
@@ -291,7 +230,7 @@ export function TitleBar({
           side="bottom"
           className="w-64"
           trigger={
-            <Tooltip side="bottom" content={hasUserAccount ? (cloudProfile?.username || account?.name || "Account") : "Sign in"}>
+            <Tooltip side="bottom" content={hasUserAccount ? (cloudProfile?.username || account?.name || t("title.account")) : t("title.signIn")}>
               <button
                 type="button"
                 onClick={() => setIsAccountPanelOpen((open) => !open)}
@@ -317,29 +256,17 @@ export function TitleBar({
             <div className="flex flex-col gap-1">
               {/* OpenTune Cloud Profile if logged in */}
               {cloudProfile && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsAccountPanelOpen(false);
-                    onOpenProfile?.();
-                  }}
-                  className="flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-card/90 group cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <AccountAvatar artworkUrl={cloudProfile.avatarUrl ?? undefined} className="size-9" iconSize={18} />
-                    <span className="flex min-w-0 flex-col">
-                      <span className="truncate text-sm font-semibold text-foreground group-hover:text-primary transition-colors">
-                        {cloudProfile.username}
-                      </span>
-                      <span className="truncate text-xs text-muted-foreground">
-                        {cloudProfile.email || "OpenTune Cloud"}
-                      </span>
+                <div className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left">
+                  <AccountAvatar artworkUrl={cloudProfile.avatarUrl ?? undefined} className="size-9" iconSize={18} />
+                  <span className="flex min-w-0 flex-col">
+                    <span className="truncate text-sm font-semibold text-foreground">
+                      {cloudProfile.username}
                     </span>
-                  </div>
-                  <span className="shrink-0 text-[10px] font-semibold text-primary bg-primary/10 border border-primary/20 rounded-full px-2 py-0.5 group-hover:bg-primary group-hover:text-primary-foreground transition-all">
-                    Profile &rarr;
+                    <span className="truncate text-xs text-muted-foreground">
+                      {cloudProfile.email || "OpenTune Cloud"}
+                    </span>
                   </span>
-                </button>
+                </div>
               )}
 
               {/* YouTube Music Account */}
@@ -468,69 +395,7 @@ export function TitleBar({
         <span className="my-3 w-px shrink-0 bg-border" aria-hidden="true" />
       )}
 
-      {showCustomWindowControls && (
-        <div
-          className={cn(
-            "flex shrink-0 items-center",
-            windowsStyleWindowControls ? "gap-0" : "gap-1.5 px-3",
-          )}
-          aria-label="Window controls"
-        >
-          <button
-            type="button"
-            aria-label="Minimize"
-            className={cn(
-              WINDOW_BUTTON_BASE,
-              windowsStyleWindowControls
-                ? "h-full w-12 hover:bg-card"
-                : "size-3 rounded-full bg-muted-foreground/40 hover:bg-muted-foreground",
-            )}
-            onClick={() => void handleMinimize()}
-          >
-            {windowsStyleWindowControls && <span aria-hidden="true">&#8211;</span>}
-          </button>
-          <button
-            type="button"
-            aria-label="Maximize"
-            className={cn(
-              WINDOW_BUTTON_BASE,
-              windowsStyleWindowControls
-                ? "h-full w-12 hover:bg-card"
-                : "size-3 rounded-full bg-muted-foreground/40 hover:bg-muted-foreground",
-            )}
-            onClick={() => void handleToggleMaximize()}
-          >
-            {windowsStyleWindowControls && <span aria-hidden="true">□</span>}
-          </button>
-          <button
-            type="button"
-            aria-label="Close"
-            className={cn(
-              WINDOW_BUTTON_BASE,
-              windowsStyleWindowControls
-                ? "h-full w-12 hover:bg-destructive hover:text-destructive-foreground"
-                : "size-3 rounded-full bg-muted-foreground/40 hover:bg-primary",
-            )}
-            onClick={() => {
-              logInternalInfo("TitleBar.close clicked");
-              try {
-                window.dispatchEvent(new Event("beforeunload"));
-              } catch {}
-              void invoke("quit_app")
-                .then(() => {
-                  logInternalInfo("TitleBar.close quit_app invoked");
-                })
-                .catch((error) => {
-                  logInternalError("TitleBar.close quit_app failed", error);
-                  logInternalWarn("TitleBar.close fallback to appWindow.close");
-                  if (appWindow) void appWindow.close();
-                });
-            }}
-          >
-            {windowsStyleWindowControls && <span aria-hidden="true">&#10005;</span>}
-          </button>
-        </div>
-      )}
+      <WindowControlsButtons />
     </div>
   );
 }

@@ -8,4 +8,6 @@
 export const GITHUB_REPOSITORY_URL = "https://github.com/Pant0x/OpenTune";
 export const GITHUB_NEW_ISSUE_URL = `${GITHUB_REPOSITORY_URL}/issues/new/choose`;
 export const GITHUB_RELEASES_URL = `${GITHUB_REPOSITORY_URL}/releases`;
+export const GITHUB_TERMS_URL = `${GITHUB_REPOSITORY_URL}/blob/main/TERMS.md`;
+export const GITHUB_PRIVACY_URL = `${GITHUB_REPOSITORY_URL}/blob/main/PRIVACY.md`;
 

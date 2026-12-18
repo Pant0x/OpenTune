@@ -11,7 +11,13 @@ import { getOfflineTrack, isTrackDownloaded } from "./offlineStore";
 import { hasPreloadDeck } from "./preloadDeck";
 import { getAudioEngineMode } from "../ui/settings/audioEngine";
 import { DiscordRpcService } from "./DiscordRPC";
-import { getDiscordPresenceEnabled } from "../ui/settings/discord";
+import { getDiscordArtistAvatar, getDiscordPresenceEnabled } from "../ui/settings/discord";
+import { resetTransientSpeedPitchReverbIfNeeded } from "../ui/settings/audioEffects";
+import {
+  buildOpenTuneAlbumWebUrl,
+  buildOpenTuneArtistWebUrl,
+  buildOpenTuneTrackWebUrl,
+} from "../datasource/youtube/links";
 import {
   MAX_CROSSFADE_SEC,
   readPlaybackSettings,
@@ -21,6 +27,8 @@ import {
 import { saveLastPlayedTrack } from "./appSession";
 import { getVideoArtworkFallback, isVideoThumbnailUrl } from "../datasource/youtube/artwork";
 import { SpotifyService } from "../services/SpotifyService";
+import { SoundCloudService } from "../services/SoundCloudService";
+import { lastFmScrobbleTrack, lastFmUpdateNowPlaying } from "../services/ExternalMusicApis";
 import * as rustAudio from "./rustAudio";
 
 /**
@@ -131,7 +139,7 @@ function normalizePlaybackOrderMode(mode: unknown): PlaybackOrderMode {
 
 function getYouTubeMusicTrackUrl(track: Track): string | undefined {
   if (track.source !== "youtube" || !track.id) return undefined;
-  return `https://music.youtube.com/watch?v=${encodeURIComponent(track.id)}`;
+  return buildOpenTuneTrackWebUrl(track.id);
 }
 
 function cleanArtistText(name?: string): string {
@@ -161,14 +169,15 @@ function getYouTubeMusicArtistUrl(track: Track): string | undefined {
   const artistId = track.artists?.find((artist) => artist.id)?.id;
   if (!artistId) return undefined;
 
-  const encodedId = encodeURIComponent(artistId);
-  return artistId.startsWith("UC")
-    ? `https://music.youtube.com/channel/${encodedId}`
-    : `https://music.youtube.com/browse/${encodedId}`;
+  return buildOpenTuneArtistWebUrl(artistId);
 }
 
 function getYouTubeMusicAlbumUrl(track: Track): string | undefined {
-  if (track.source !== "youtube" || !track.album) return undefined;
+  if (track.source !== "youtube") return undefined;
+  if (track.albumId) {
+    return buildOpenTuneAlbumWebUrl(track.albumId);
+  }
+  if (!track.album) return undefined;
 
   const query = `${track.album} ${track.artist}`.trim();
   if (!query) return undefined;
@@ -251,6 +260,8 @@ export class PlayerController {
   private gaplessEnabled = true;
   private transitionTimerId: number | null = null;
   private scrobbleTimerId: number | null = null;
+  private lastFmTrackStartSec = 0;
+  private lastFmScrobbledKey: string | null = null;
   private playbackSettingsTimerId: ReturnType<typeof setTimeout> | null = null;
   private transitioning = false;
   private videoDelegate: VideoPlaybackDelegate | null = null;
@@ -411,7 +422,6 @@ export class PlayerController {
   applyPlaybackSettings(settings: PlaybackSettings, persist = true): void {
     this.audioEngine.setVolume(settings.volume);
     this.audioEngine.setMuted(settings.muted);
-    this.audioEngine.setPlaybackRate(1);
     /*
      * Absent means "leave alone", not "reset".
      *
@@ -438,6 +448,9 @@ export class PlayerController {
 
   async loadTrack(track: Track): Promise<void> {
     logInternalInfo("PlayerController.loadTrack start", { trackId: track.id });
+    if (this.state.currentTrack && this.state.currentTrack.id !== track.id) {
+      resetTransientSpeedPitchReverbIfNeeded();
+    }
     this.pendingSeekTime = null;
     this.setState({ status: "loading", error: null });
     try {
@@ -469,6 +482,9 @@ export class PlayerController {
     this.finishPlayReport();
     const requestId = ++this.playTrackRequestId;
     logInternalInfo("PlayerController.playTrackById start", { videoId, isAutoTransition });
+    if (this.state.currentTrack && this.state.currentTrack.id !== videoId) {
+      resetTransientSpeedPitchReverbIfNeeded();
+    }
     const hadLoadedTrack = this.loadedTrackId !== null;
     const wasPlaying = this.state.status === "playing";
     /*
@@ -588,18 +604,59 @@ function findBestTrackMatch(
 ): Track | undefined {
   if (results.length === 0) return undefined;
 
-  const cleanOrigTitle = originalTitle.toLowerCase();
+  const cleanOrigTitle = originalTitle.toLowerCase().trim();
+  const normOrigArtist = originalArtist
+    .toLowerCase()
+    .replace(/\b(?:feat\.?|ft\.?|featuring)\b.*/i, "")
+    .trim();
+  const primaryOrigArtist = normOrigArtist.split(/,|&|\band\b/i)[0]?.trim() || normOrigArtist;
   const isOrigRemix = cleanOrigTitle.includes("remix");
   const isOrigSlowed = cleanOrigTitle.includes("slowed") || cleanOrigTitle.includes("reverb");
   const isOrigSpedUp = cleanOrigTitle.includes("sped up") || cleanOrigTitle.includes("speed up") || cleanOrigTitle.includes("nightcore");
   const isOrigInstrumental = cleanOrigTitle.includes("instrumental");
   const isOrigLive = cleanOrigTitle.includes("live");
 
+  const normalizeTokens = (value: string): string[] =>
+    value
+      .toLowerCase()
+      .replace(/\([^)]*\)|\[[^\]]*\]/g, " ")
+      .split(/[^a-z0-9\u0600-\u06ff]+/i)
+      .filter((tok) => tok.length >= 2 && !["official", "audio", "video", "lyrics", "lyric", "visualizer", "hd", "hq"].includes(tok));
+
+  const origTokens = normalizeTokens(cleanOrigTitle);
+  // For fan uploads formatted as "OriginalArtist - SongTitle" (e.g. "Yeat - SMDP"), extract the song portion after the dash.
+  const dashSplit = cleanOrigTitle.split(/\s+[-–—]\s+/);
+  const postDashTokens = dashSplit.length >= 2 ? normalizeTokens(dashSplit.slice(1).join(" ")) : [];
+
   const scoreCandidate = (candidate: Track): number => {
     let score = 100;
-    const candTitle = candidate.title.toLowerCase();
-    const candArtist = (candidate.artist || "").toLowerCase();
-    const origArtist = originalArtist.toLowerCase();
+    const candTitle = candidate.title.toLowerCase().trim();
+    const candArtist = (candidate.artist || "").toLowerCase().trim();
+    const candArtistsJoined = [
+      candArtist,
+      ...(candidate.artists?.map((a) => a.name.toLowerCase().trim()) ?? []),
+    ].join(" ");
+    const candTokens = new Set(normalizeTokens(candTitle));
+
+    const matchedOrigTokens = origTokens.filter((tok) => candTokens.has(tok) || candTitle.includes(tok));
+    const hasTitleOverlap =
+      candTitle === cleanOrigTitle ||
+      candTitle.includes(cleanOrigTitle) ||
+      cleanOrigTitle.includes(candTitle) ||
+      (origTokens.length > 0 && matchedOrigTokens.length >= Math.max(1, Math.ceil(origTokens.length * 0.5)));
+
+    // Hard disqualify completely unrelated songs even if artist + duration happen to match.
+    if (!hasTitleOverlap) {
+      return -1000;
+    }
+
+    if (postDashTokens.length > 0) {
+      const postDashMatched = postDashTokens.filter((tok) => candTokens.has(tok) || candTitle.includes(tok));
+      if (postDashMatched.length === 0) {
+        return -1000;
+      }
+      score += 45;
+    }
 
     // Heavy penalty for unwanted variants
     if (!isOrigRemix && candTitle.includes("remix")) score -= 50;
@@ -610,6 +667,15 @@ function findBestTrackMatch(
     if (candTitle.includes("bass boosted") || candTitle.includes("8d audio")) score -= 50;
     if (candTitle.includes("karaoke") || candTitle.includes("tribute") || candTitle.includes("parody")) score -= 60;
     if (!isOrigLive && (candTitle.includes("live at") || candTitle.includes("live from") || candTitle.includes("live performance"))) score -= 30;
+
+    // Title fidelity check
+    if (candTitle === cleanOrigTitle) {
+      score += 45;
+    } else if (candTitle.includes(cleanOrigTitle)) {
+      score += 20;
+    } else if (!cleanOrigTitle.includes(candTitle)) {
+      score -= 80;
+    }
 
     // Heavy penalty for music videos (avoid dialogue/skits/intro noise)
     if (
@@ -631,23 +697,46 @@ function findBestTrackMatch(
       score += 50;
     }
 
-    // Bonus if candidate artist matches original artist
-    if (candArtist && origArtist && (candArtist.includes(origArtist) || origArtist.includes(candArtist))) {
-      score += 25;
+    // Strict artist verification: never blindly pick an unrelated artist just for matching title
+    const hasArtistOverlap = Boolean(
+      primaryOrigArtist &&
+      (candArtistsJoined.includes(primaryOrigArtist) ||
+        (candArtist && primaryOrigArtist.includes(candArtist)) ||
+        candTitle.includes(primaryOrigArtist)),
+    );
+    if (primaryOrigArtist) {
+      if (hasArtistOverlap) {
+        score += 180;
+      } else {
+        score -= 220;
+      }
     }
 
-    // Bonus for matching duration closely
+    // Strong duration proximity weighting
+    let exactDurationMatch = false;
     if (targetDurationSec && candidate.durationSec && candidate.durationSec > 0) {
       const diff = Math.abs(candidate.durationSec - targetDurationSec);
-      if (diff <= 3) score += 30;
-      else if (diff <= 8) score += 15;
-      else if (diff > 30) score -= 30;
+      if (diff <= 3) {
+        score += 70;
+        exactDurationMatch = true;
+      } else if (diff <= 8) {
+        score += 30;
+      } else if (diff > 20 && diff <= 45) {
+        score -= 120;
+      } else if (diff > 45) {
+        score -= 260;
+      }
+    }
+
+    // Reject unrelated matches when artist doesn't overlap unless both exact title & duration match closely.
+    if (primaryOrigArtist && !hasArtistOverlap && !(candTitle.includes(cleanOrigTitle) && exactDurationMatch)) {
+      return -1000;
     }
 
     // Explicit content priority vs clean penalty
     const isCandExplicit = candidate.isExplicit || /\b(?:explicit|\[e\]|\(e\))\b/i.test(candTitle);
     const isCandClean = /\b(?:clean|clean version|radio edit|censored)\b/i.test(candTitle);
-    if (isCandExplicit) score += 35;
+    if (isCandExplicit) score += 20;
     if (isCandClean) score -= 60;
 
     return score;
@@ -656,7 +745,7 @@ function findBestTrackMatch(
   const scored = results.map((track) => ({ track, score: scoreCandidate(track) }));
   scored.sort((a, b) => b.score - a.score);
 
-  return scored[0]?.track ?? results[0];
+  return scored[0] && scored[0].score >= 80 ? scored[0].track : undefined;
 }
 
 const spotifyToYoutubeTrackCache = new Map<string, Track>();
@@ -675,7 +764,7 @@ const spotifyToYoutubeTrackCache = new Map<string, Track>();
         let cached = spotifyToYoutubeTrackCache.get(videoId);
         if (!cached && typeof localStorage !== "undefined") {
           try {
-            const raw = localStorage.getItem(`sp_yt_v2_${videoId}`);
+            const raw = localStorage.getItem(`sp_yt_v4_${videoId}`);
             if (raw) {
               const parsed = JSON.parse(raw);
               if (parsed && parsed.id) {
@@ -695,68 +784,100 @@ const spotifyToYoutubeTrackCache = new Map<string, Track>();
             qItem.source = cached.source || "youtube";
           }
         } else {
-          try {
-            const primaryQuery = `${knownTrack.artist} ${knownTrack.title}`.trim();
-            let results = await this.dataSource.searchTracks?.(primaryQuery) ?? [];
-            if (results.length === 0) {
-              // Fallback: search title only or stripped title
-              const cleanTitle = knownTrack.title.replace(/\s*\([^)]*\)|\s*\[[^\]]*\]/g, "").trim();
-              const fallbackQuery = `${knownTrack.artist.split(",")[0].trim()} ${cleanTitle}`.trim();
-              results = await this.dataSource.searchTracks?.(fallbackQuery) ?? [];
+          const primaryQuery = `${knownTrack.artist} ${knownTrack.title}`.trim();
+          const [ytPrimary, scPrimary] = await Promise.all([
+            this.dataSource.searchTracks?.(primaryQuery).catch(() => []) ?? Promise.resolve([]),
+            SoundCloudService.searchTracks(primaryQuery, 10, AbortSignal.timeout(3000))
+              .then((hits) => hits.map((h) => h.track))
+              .catch(() => [] as Track[]),
+          ]);
+          let bestMatch = findBestTrackMatch(
+            [...ytPrimary, ...scPrimary],
+            knownTrack.title,
+            knownTrack.artist,
+            knownTrack.durationSec,
+          );
+          if (!bestMatch) {
+            const cleanTitle = knownTrack.title.replace(/\s*\([^)]*\)|\s*\[[^\]]*\]/g, "").trim();
+            const fallbackQuery = `${knownTrack.artist.split(",")[0].trim()} ${cleanTitle}`.trim();
+            if (fallbackQuery && fallbackQuery !== primaryQuery) {
+              const [ytFb, scFb] = await Promise.all([
+                this.dataSource.searchTracks?.(fallbackQuery).catch(() => []) ?? Promise.resolve([]),
+                SoundCloudService.searchTracks(fallbackQuery, 10, AbortSignal.timeout(3000))
+                  .then((hits) => hits.map((h) => h.track))
+                  .catch(() => [] as Track[]),
+              ]);
+              bestMatch = findBestTrackMatch(
+                [...ytFb, ...scFb],
+                knownTrack.title,
+                knownTrack.artist,
+                knownTrack.durationSec,
+              );
             }
-            if (results.length === 0) {
-              results = await this.dataSource.searchTracks?.(knownTrack.title.trim()) ?? [];
-            }
-
-            const bestMatch = findBestTrackMatch(
-              results,
+          }
+          if (!bestMatch) {
+            const titleQuery = knownTrack.title.trim();
+            const [ytTitle, scTitle] = await Promise.all([
+              this.dataSource.searchTracks?.(titleQuery).catch(() => []) ?? Promise.resolve([]),
+              SoundCloudService.searchTracks(titleQuery, 10, AbortSignal.timeout(3000))
+                .then((hits) => hits.map((h) => h.track))
+                .catch(() => [] as Track[]),
+            ]);
+            bestMatch = findBestTrackMatch(
+              [...ytTitle, ...scTitle],
               knownTrack.title,
               knownTrack.artist,
               knownTrack.durationSec,
             );
-            if (bestMatch) {
-              track = {
-                ...bestMatch,
-                id: bestMatch.id,
-                originalId: videoId,
-                title: knownTrack.title || bestMatch.title,
-                artist: knownTrack.artist || bestMatch.artist,
-                artists: knownTrack.artists || bestMatch.artists,
-                album: knownTrack.album || bestMatch.album,
-                albumId: knownTrack.albumId || bestMatch.albumId,
-                artworkUrl: knownTrack.artworkUrl || bestMatch.artworkUrl,
-                durationSec: knownTrack.durationSec || bestMatch.durationSec,
-                year: knownTrack.year || bestMatch.year,
-                releaseDate: knownTrack.releaseDate || bestMatch.releaseDate,
-              };
-              spotifyToYoutubeTrackCache.set(videoId, track);
-              if (typeof localStorage !== "undefined") {
-                try {
-                  localStorage.setItem(`sp_yt_v2_${videoId}`, JSON.stringify(track));
-                } catch {}
-              }
-              // Update queue so subsequent checks or replays use the resolved video ID while preserving original ID
-              const qItem = this.queue.all.find((item) => item.id === videoId || item.originalId === videoId);
-              if (qItem) {
-                qItem.id = bestMatch.id;
-                qItem.originalId = videoId;
-                qItem.source = bestMatch.source || "youtube";
-                qItem.title = track.title;
-                qItem.album = track.album;
-                qItem.albumId = track.albumId;
-              }
-            } else {
-              track = knownTrack;
-            }
-          } catch {
-            track = knownTrack;
+          }
+
+          if (!bestMatch) {
+            throw new Error(`Could not find playable stream for "${knownTrack.title}" by ${knownTrack.artist}.`);
+          }
+
+          const preservedArtists =
+            knownTrack.artists && knownTrack.artists.length > 0
+              ? knownTrack.artists
+              : knownTrack.artist
+                ? [{ id: "", name: knownTrack.artist }]
+                : bestMatch.artists;
+          track = {
+            ...bestMatch,
+            id: bestMatch.id,
+            originalId: videoId,
+            title: knownTrack.title || bestMatch.title,
+            artist: knownTrack.artist || bestMatch.artist,
+            artists: preservedArtists,
+            album: knownTrack.album || bestMatch.album,
+            albumId: knownTrack.albumId || bestMatch.albumId,
+            artworkUrl: knownTrack.artworkUrl || bestMatch.artworkUrl,
+            durationSec: knownTrack.durationSec || bestMatch.durationSec,
+            year: knownTrack.year || bestMatch.year,
+            releaseDate: knownTrack.releaseDate || bestMatch.releaseDate,
+          };
+          spotifyToYoutubeTrackCache.set(videoId, track);
+          if (typeof localStorage !== "undefined") {
+            try {
+              localStorage.setItem(`sp_yt_v4_${videoId}`, JSON.stringify(track));
+            } catch {}
+          }
+          const qItem = this.queue.all.find((item) => item.id === videoId || item.originalId === videoId);
+          if (qItem) {
+            qItem.id = bestMatch.id;
+            qItem.originalId = videoId;
+            qItem.source = bestMatch.source || "youtube";
+            qItem.title = track.title;
+            qItem.artist = track.artist;
+            qItem.artists = track.artists;
+            qItem.album = track.album;
+            qItem.albumId = track.albumId;
           }
         }
       } else if (queuedTrack?.source === "local") {
         track = queuedTrack;
       } else if (knownTrack) {
         track = mergeWithQueued(knownTrack);
-        void this.dataSource.getTrack(videoId)
+        void this.dataSource.getTrack(track.id)
           .then((fetched) => {
             // A skip during the refresh makes this answer belong to a track nobody is on.
             if (requestId !== this.playTrackRequestId) return;
@@ -785,8 +906,9 @@ const spotifyToYoutubeTrackCache = new Map<string, Track>();
         shuffleEnabled: this.shuffleEnabled,
       });
 
-      // Proactively ensure track uses authentic official release artwork
-      if (track.source !== "local" && !track.streamUrl) {
+      // Proactively ensure official release tracks use authentic release artwork (skip SoundCloud and YouTube video uploads)
+      const preserveOwnIdentity = track.source === "soundcloud" || /^sc[:_]/i.test(track.id) || track.isVideo === true;
+      if (track.source !== "local" && !track.streamUrl && !preserveOwnIdentity) {
         if (!track.artworkUrl || isVideoThumbnailUrl(track.artworkUrl)) {
           const cachedCover = SpotifyService.getCachedTrackCoverUrl(track.title, track.artist, track.album);
           if (cachedCover) {
@@ -856,6 +978,14 @@ const spotifyToYoutubeTrackCache = new Map<string, Track>();
 
       this.setState({ status: "playing", error: null });
       saveLastPlayedTrack(track);
+      this.lastFmTrackStartSec = Math.floor(Date.now() / 1000);
+      this.lastFmScrobbledKey = null;
+      void lastFmUpdateNowPlaying({
+        title: track.title,
+        artist: track.artist,
+        album: track.album,
+        durationSec: track.durationSec,
+      });
       // Immediately warm next track so standby deck is ready and Next skip is instant
       this.warmNextTrack();
       logInternalInfo("PlayerController.playTrackById success", {
@@ -1765,7 +1895,7 @@ const spotifyToYoutubeTrackCache = new Map<string, Track>();
        *
        * Only for streaming. Local files returned above and have no IFrame equivalent anyway.
        */
-      const canFallBackToIframe = !isDownloaded;
+      const canFallBackToIframe = !isDownloaded && track.source !== "soundcloud" && !/^sc[:_]/i.test(track.id);
       const canFallBackToNative = !this.audioEngine.usesNativeAudio() && !isDownloaded;
 
       try {
@@ -2034,16 +2164,13 @@ const spotifyToYoutubeTrackCache = new Map<string, Track>();
    * Gated on native playback because the IFrame embed reports its own plays — pinging as well
    * would count every track twice. Local files have no provider history to report to.
    */
-  private beginPlayReport(track: Track): void {
-    if (!this.audioEngine.usesNativeAudio() || track.source === "local") return;
-    void this.dataSource.beginPlayReport?.(track);
+  private beginPlayReport(_track: Track): void {
+    // Listening history stays 100% local (never uploaded to cloud).
   }
 
-  /** Reports the final position of the outgoing play, if one is open. */
+  /** Local-only playback reporting stub (cloud upload disabled). */
   private finishPlayReport(): void {
-    const track = this.state.currentTrack;
-    if (!track) return;
-    void this.dataSource.updatePlayReport?.(track, this.audioEngine.getCurrentTime(), true);
+    // Listening history stays 100% local.
   }
 
   private syncScrobbleTicker(): void {
@@ -2062,7 +2189,22 @@ const spotifyToYoutubeTrackCache = new Map<string, Track>();
     this.scrobbleTimerId = globalThis.setInterval(() => {
       const track = this.state.currentTrack;
       if (!track || this.state.status !== "playing") return;
-      void this.dataSource.updatePlayReport?.(track, this.audioEngine.getCurrentTime(), false);
+      const elapsed = this.audioEngine.getCurrentTime();
+      const key = `${track.id}:${this.lastFmTrackStartSec}`;
+      const duration = track.durationSec ?? this.audioEngine.getDuration() ?? 0;
+      const thresholdSec = duration > 30 ? Math.min(240, duration * 0.5) : 25;
+      if (this.lastFmScrobbledKey !== key && elapsed >= thresholdSec && this.lastFmTrackStartSec > 0) {
+        this.lastFmScrobbledKey = key;
+        void lastFmScrobbleTrack(
+          {
+            title: track.title,
+            artist: track.artist,
+            album: track.album,
+            durationSec: duration > 0 ? duration : undefined,
+          },
+          this.lastFmTrackStartSec,
+        );
+      }
     }, SCROBBLE_TICK_MS);
   }
 
@@ -2204,45 +2346,75 @@ const spotifyToYoutubeTrackCache = new Map<string, Track>();
       });
 
       const initialArtwork = getDiscordArtworkUrl(currentTrack);
+      const songUrl = getYouTubeMusicTrackUrl(currentTrack);
+      const artistUrl = getYouTubeMusicArtistUrl(currentTrack);
+      const albumUrl = getYouTubeMusicAlbumUrl(currentTrack);
+      const primaryArtist =
+        currentTrack.artists?.[0]?.name ||
+        currentTrack.artist?.split(/,|&|\bfeat\.?\b|\bft\.?\b/i)[0]?.trim() ||
+        "";
 
       void DiscordRpcService.updatePresence({
         title: currentTrack.title,
         artist: displayArtist,
         album: currentTrack.album ?? "",
         artworkUrl: initialArtwork,
-        songUrl: getYouTubeMusicTrackUrl(currentTrack),
-        artistUrl: getYouTubeMusicArtistUrl(currentTrack),
-        albumUrl: getYouTubeMusicAlbumUrl(currentTrack),
+        songUrl,
+        artistUrl,
+        albumUrl,
         duration: Math.floor(currentTrack.durationSec ?? 0),
         currentTime: Math.floor(Math.max(0, currentTime)),
         isPlaying: this.state.status === "playing",
+        buttonLabel: songUrl ? "Listen in OpenTune" : undefined,
+        buttonUrl: songUrl,
       });
 
-      // If the artwork is a video thumbnail or missing, fetch the official album cover from Spotify
-      // and re-send to Discord presence immediately once resolved!
-      if (!initialArtwork || isVideoThumbnailUrl(initialArtwork)) {
-        void SpotifyService.getTrackCoverUrl(currentTrack.title, currentTrack.artist, currentTrack.album)
-          .then((coverUrl) => {
-            if (coverUrl && this.state.currentTrack?.id === currentTrack.id) {
-              if (this.state.currentTrack && (!this.state.currentTrack.artworkUrl || isVideoThumbnailUrl(this.state.currentTrack.artworkUrl))) {
-                this.state.currentTrack.artworkUrl = coverUrl;
-              }
-              void DiscordRpcService.updatePresence({
-                title: currentTrack.title,
-                artist: displayArtist,
-                album: currentTrack.album ?? "",
-                artworkUrl: coverUrl,
-                songUrl: getYouTubeMusicTrackUrl(currentTrack),
-                artistUrl: getYouTubeMusicArtistUrl(currentTrack),
-                albumUrl: getYouTubeMusicAlbumUrl(currentTrack),
-                duration: Math.floor(currentTrack.durationSec ?? 0),
-                currentTime: Math.floor(Math.max(0, this.getCurrentTime())),
-                isPlaying: this.state.status === "playing",
-              });
-              this.emit();
-            }
-          })
-          .catch(() => {});
+      const needsCoverLookup = !initialArtwork || isVideoThumbnailUrl(initialArtwork);
+      const needsArtistAvatar = getDiscordArtistAvatar() && Boolean(primaryArtist);
+
+      if (needsCoverLookup || needsArtistAvatar) {
+        void Promise.all([
+          needsCoverLookup
+            ? SpotifyService.getTrackCoverUrl(currentTrack.title, currentTrack.artist, currentTrack.album).catch(() => null)
+            : Promise.resolve<string | null>(null),
+          needsArtistAvatar
+            ? SpotifyService.getArtistAvatar(primaryArtist).catch(() => null)
+            : Promise.resolve<string | null>(null),
+        ]).then(([coverUrl, artistAvatarUrl]) => {
+          if (this.state.currentTrack?.id !== currentTrack.id) return;
+          if (!coverUrl && !artistAvatarUrl) return;
+
+          if (coverUrl && this.state.currentTrack && (!this.state.currentTrack.artworkUrl || isVideoThumbnailUrl(this.state.currentTrack.artworkUrl))) {
+            this.state.currentTrack.artworkUrl = coverUrl;
+          }
+
+          void DiscordRpcService.updatePresence({
+            title: currentTrack.title,
+            artist: displayArtist,
+            album: currentTrack.album ?? "",
+            artworkUrl: coverUrl || initialArtwork,
+            smallImageUrl: artistAvatarUrl || undefined,
+            songUrl,
+            artistUrl,
+            albumUrl,
+            duration: Math.floor(currentTrack.durationSec ?? 0),
+            currentTime: Math.floor(Math.max(0, this.getCurrentTime())),
+            isPlaying: this.state.status === "playing",
+            buttonLabel: songUrl ? "Listen in OpenTune" : undefined,
+            buttonUrl: songUrl,
+          });
+          if (coverUrl) this.emit();
+        });
+      }
+
+      // Pre-warm next queued track's artist PFP & release cover in the background for instant skip
+      const upcoming = this.queue.all[this.queue.currentIndex + 1];
+      if (upcoming && upcoming.id !== currentTrack.id) {
+        const upArtist = upcoming.artists?.[0]?.name || upcoming.artist?.split(/,|&|\bfeat\.?\b|\bft\.?\b/i)[0]?.trim();
+        if (upArtist) void SpotifyService.getArtistAvatar(upArtist).catch(() => {});
+        if (!upcoming.artworkUrl || isVideoThumbnailUrl(upcoming.artworkUrl)) {
+          void SpotifyService.getTrackCoverUrl(upcoming.title, upcoming.artist, upcoming.album).catch(() => {});
+        }
       }
     }
   }

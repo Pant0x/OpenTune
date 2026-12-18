@@ -49,6 +49,7 @@ mod windows_fullscreen;
 mod browser_cookies;
 
 mod audio;
+mod audio_dsp;
 mod process_memory;
 mod discord_rpc;
 mod opus_source;
@@ -183,7 +184,7 @@ const YOUTUBE_SLOW_PERSIST_COOKIES: [&str; 3] = ["SIDCC", "__Secure-1PSIDCC", "_
 /// Generous enough for a cold WebView2 start plus the Google redirect chain, because the cost of
 /// being a second too impatient is a sign-in prompt the user did not need.
 const YOUTUBE_SILENT_REFRESH_POLLS: u32 = 25;
-const DEFAULT_CACHE_MAX_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+const DEFAULT_CACHE_MAX_BYTES: u64 = 64 * 1024 * 1024 * 1024;
 const CURRENT_LOG_FILE_NAME: &str = "current.log";
 
 static APP_LOG_FILE: OnceLock<Mutex<Option<File>>> = OnceLock::new();
@@ -1702,6 +1703,7 @@ fn window_geometry_intersects(
     wx < mx + mw && wx + ww > mx && wy < my + mh && wy + wh > my
 }
 
+#[cfg(desktop)]
 fn restore_main_window_geometry(app: &tauri::AppHandle, window: &tauri::WebviewWindow) {
     let settings = read_app_settings(app).unwrap_or_default();
     let saved = settings
@@ -1769,6 +1771,12 @@ fn restore_main_window_geometry(app: &tauri::AppHandle, window: &tauri::WebviewW
     let _ = window.set_focus();
 }
 
+#[cfg(not(desktop))]
+fn restore_main_window_geometry(_app: &tauri::AppHandle, window: &tauri::WebviewWindow) {
+    let _ = window.show();
+    let _ = window.set_focus();
+}
+
 fn save_main_window_geometry_rust(app: &tauri::AppHandle) {
     let Some(window) = app.get_webview_window("main") else {
         return;
@@ -1821,6 +1829,7 @@ fn save_main_window_geometry_rust(app: &tauri::AppHandle) {
 fn show_main_window(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
+        #[cfg(desktop)]
         let _ = window.unminimize();
         let _ = window.set_focus();
     }
@@ -1850,6 +1859,7 @@ fn close_or_hide_main_window(app: &tauri::AppHandle) {
     });
 }
 
+#[cfg(desktop)]
 fn build_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
     use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
     use tauri::tray::{TrayIconBuilder, TrayIconEvent};
@@ -1898,6 +1908,11 @@ fn build_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
             }
         })
         .build(app)?;
+    Ok(())
+}
+
+#[cfg(not(desktop))]
+fn build_tray(_app: &tauri::AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
@@ -2165,11 +2180,23 @@ fn youtube_cookie_chunk_entry(index: usize) -> Result<keyring::Entry, CommandErr
 }
 
 fn save_youtube_music_cookie_entries(cookie: &str) -> Result<(), CommandError> {
-    let chunks = cookie
-        .as_bytes()
-        .chunks(YOUTUBE_COOKIE_CHUNK_SIZE)
-        .map(|chunk| std::str::from_utf8(chunk).expect("YouTube cookie header must be UTF-8"))
-        .collect::<Vec<_>>();
+    let mut chunks = Vec::new();
+    let mut start = 0;
+    while start < cookie.len() {
+        let mut end = (start + YOUTUBE_COOKIE_CHUNK_SIZE).min(cookie.len());
+        while end > start && !cookie.is_char_boundary(end) {
+            end -= 1;
+        }
+        if end == start {
+            end = cookie[start..]
+                .char_indices()
+                .nth(1)
+                .map(|(offset, _)| start + offset)
+                .unwrap_or(cookie.len());
+        }
+        chunks.push(&cookie[start..end]);
+        start = end;
+    }
 
     if chunks.len() > YOUTUBE_COOKIE_MAX_CHUNKS {
         return Err(CommandError {
@@ -2762,17 +2789,24 @@ fn build_login_window(
     let blank_url = "about:blank".parse().map_err(|error| CommandError {
         message: format!("invalid blank login URL: {error}"),
     })?;
-    let window_builder = tauri::WebviewWindowBuilder::new(
+    #[allow(unused_mut)]
+    let mut window_builder = tauri::WebviewWindowBuilder::new(
         app,
         YOUTUBE_LOGIN_WINDOW,
         tauri::WebviewUrl::External(blank_url),
     )
     .title("Sign in to YouTube Music")
-    .visible(visible)
-    .skip_taskbar(!visible)
-    .inner_size(520.0, 760.0)
-    .center()
-    .on_page_load(move |_window, payload| {
+    .visible(visible);
+
+    #[cfg(desktop)]
+    {
+        window_builder = window_builder
+            .skip_taskbar(!visible)
+            .inner_size(520.0, 760.0)
+            .center();
+    }
+
+    let window_builder = window_builder.on_page_load(move |_window, payload| {
         if payload.event() == tauri::webview::PageLoadEvent::Finished {
             loaded.store(true, Ordering::Relaxed);
         }
@@ -3688,11 +3722,12 @@ fn audio_cache_dir(app: &tauri::AppHandle) -> Result<PathBuf, CommandError> {
 fn audio_cache_entry_path(app: &tauri::AppHandle, track_id: &str) -> Result<PathBuf, CommandError> {
     let unsafe_char = track_id
         .chars()
-        .any(|value| value == '/' || value == '\\' || value == ':' || value == '\0');
+        .any(|value| value == '/' || value == '\\' || value == '\0');
     if track_id.is_empty() || unsafe_char || track_id.contains("..") {
         return Err(cache_error("invalid audio cache track id"));
     }
-    Ok(audio_cache_dir(app)?.join(format!("{track_id}.bin")))
+    let safe_id = track_id.replace(':', "_");
+    Ok(audio_cache_dir(app)?.join(format!("{safe_id}.bin")))
 }
 
 fn save_stream_to_disk_cache(app: &tauri::AppHandle, track_id: &str, bytes: &[u8]) {
@@ -4692,12 +4727,24 @@ async fn fill_media_buffer(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 enum NativeAudioSource {
-    /// A signed googlevideo URL, decoded as it downloads.
+    /// A signed googlevideo URL (or generic HTTP audio URL), decoded as it downloads.
     #[serde(rename_all = "camelCase")]
     Stream {
         url: String,
         mime_type: String,
         cookie: Option<String>,
+    },
+    /// Already-fetched audio bytes (e.g. SoundCloud HLS segments or progressive download).
+    #[serde(rename_all = "camelCase")]
+    Bytes {
+        bytes_base64: String,
+        mime_type: String,
+    },
+    /// An HLS playlist URL (e.g. SoundCloud fMP4/AAC or MP3 HLS), fetched concurrently in Rust.
+    #[serde(rename_all = "camelCase")]
+    Hls {
+        url: String,
+        mime_type: String,
     },
     /// A track already in the offline store.
     #[serde(rename_all = "camelCase")]
@@ -4705,6 +4752,176 @@ enum NativeAudioSource {
     /// A file the user pointed at a music folder.
     #[serde(rename_all = "camelCase")]
     File { path: String },
+}
+
+static GENERIC_HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+
+fn generic_http_client() -> Result<&'static reqwest::Client, CommandError> {
+    if let Some(client) = GENERIC_HTTP_CLIENT.get() {
+        return Ok(client);
+    }
+    let client = reqwest::Client::builder()
+        .pool_max_idle_per_host(12)
+        .tcp_nodelay(true)
+        .build()
+        .map_err(|error| cache_error(format!("audio HTTP client creation failed: {error}")))?;
+    let _ = GENERIC_HTTP_CLIENT.set(client);
+    GENERIC_HTTP_CLIENT
+        .get()
+        .ok_or_else(|| cache_error("audio HTTP client unavailable"))
+}
+
+async fn fetch_generic_audio_bytes(url: &str, track_id: &str) -> Result<Vec<u8>, CommandError> {
+    let client = generic_http_client()?;
+    let response = client
+        .get(url)
+        .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+        .header("Accept", "*/*")
+        .send()
+        .await
+        .map_err(|error| cache_error(format!("stream fetch failed for {track_id}: {error}")))?;
+    if !response.status().is_success() {
+        return Err(cache_error(format!("stream request returned {}", response.status())));
+    }
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|error| cache_error(format!("stream read failed for {track_id}: {error}")))?
+        .to_vec();
+    if bytes.is_empty() {
+        return Err(cache_error("stream returned no audio bytes"));
+    }
+    Ok(bytes)
+}
+
+fn parse_hls_playlist_urls(body: &str, base_url: &str) -> Result<(Option<String>, Vec<String>), CommandError> {
+    let base = url::Url::parse(base_url)
+        .map_err(|error| cache_error(format!("invalid HLS playlist URL: {error}")))?;
+    let lines: Vec<&str> = body.lines().map(|l| l.trim()).filter(|l| !l.is_empty()).collect();
+    if lines.first().copied() != Some("#EXTM3U") {
+        return Err(cache_error("SoundCloud HLS response is not a valid M3U8 playlist"));
+    }
+
+    let mut init_segment: Option<String> = None;
+    let mut segments: Vec<String> = Vec::new();
+    for (idx, line) in lines.iter().enumerate() {
+        if line.starts_with("#EXT-X-STREAM-INF") {
+            if let Some(next_uri) = lines.iter().skip(idx + 1).find(|next| !next.starts_with('#')) {
+                let resolved = base
+                    .join(next_uri)
+                    .map_err(|error| cache_error(format!("invalid HLS variant URL: {error}")))?;
+                return Ok((Some(resolved.to_string()), Vec::new()));
+            }
+            return Err(cache_error("HLS master playlist has no variants"));
+        }
+        if line.starts_with("#EXT-X-KEY") {
+            if let Some(rest) = line.split("METHOD=").nth(1) {
+                let method = rest.split(',').next().unwrap_or("").trim();
+                if !method.is_empty() && method != "NONE" {
+                    return Err(cache_error("encrypted HLS streams are not supported"));
+                }
+            }
+            continue;
+        }
+        if line.starts_with("#EXT-X-MAP") {
+            if let Some(uri_start) = line.find("URI=\"") {
+                let after = &line[uri_start + 5..];
+                if let Some(uri_end) = after.find('"') {
+                    let raw_uri = &after[..uri_end];
+                    let resolved = base
+                        .join(raw_uri)
+                        .map_err(|error| cache_error(format!("invalid HLS init URI: {error}")))?;
+                    init_segment = Some(resolved.to_string());
+                }
+            }
+            continue;
+        }
+        if !line.starts_with('#') {
+            let resolved = base
+                .join(line)
+                .map_err(|error| cache_error(format!("invalid HLS segment URI: {error}")))?;
+            segments.push(resolved.to_string());
+        }
+    }
+
+    let mut ordered = Vec::with_capacity(segments.len() + 1);
+    if let Some(init) = init_segment {
+        ordered.push(init);
+    }
+    ordered.extend(segments);
+    if ordered.is_empty() {
+        return Err(cache_error("HLS playlist contained no playable segments"));
+    }
+    Ok((None, ordered))
+}
+
+async fn fetch_hls_audio_bytes(playlist_url: &str, track_id: &str) -> Result<Vec<u8>, CommandError> {
+    use futures_util::stream::StreamExt;
+
+    let mut current_url = playlist_url.to_string();
+    let mut segment_urls: Vec<String> = Vec::new();
+    for _ in 0..3 {
+        let raw_playlist = fetch_generic_audio_bytes(&current_url, track_id).await?;
+        let text = String::from_utf8_lossy(&raw_playlist);
+        let (variant, segments) = parse_hls_playlist_urls(&text, &current_url)?;
+        if let Some(next_url) = variant {
+            current_url = next_url;
+            continue;
+        }
+        segment_urls = segments;
+        break;
+    }
+
+    if segment_urls.is_empty() {
+        return Err(cache_error("HLS playlist nested too deep or returned no segments"));
+    }
+
+    let client = generic_http_client()?;
+    let total_segments = segment_urls.len();
+    let mut ordered_chunks: Vec<Option<Vec<u8>>> = vec![None; total_segments];
+    let mut stream = futures_util::stream::iter(segment_urls.into_iter().enumerate().map(|(index, seg_url)| {
+        let client = client.clone();
+        async move {
+            let mut last_err: Option<CommandError> = None;
+            for attempt in 0..2 {
+                if attempt > 0 {
+                    tokio::time::sleep(Duration::from_millis(80)).await;
+                }
+                match client
+                    .get(&seg_url)
+                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+                    .header("Accept", "*/*")
+                    .send()
+                    .await
+                {
+                    Ok(resp) if resp.status().is_success() => match resp.bytes().await {
+                        Ok(bytes) => return Ok((index, bytes.to_vec())),
+                        Err(e) => last_err = Some(cache_error(format!("HLS segment read failed: {e}"))),
+                    },
+                    Ok(resp) => last_err = Some(cache_error(format!("HLS segment HTTP {}", resp.status()))),
+                    Err(e) => last_err = Some(cache_error(format!("HLS segment request failed: {e}"))),
+                }
+            }
+            Err(last_err.unwrap_or_else(|| cache_error("HLS segment download failed")))
+        }
+    }))
+    .buffer_unordered(6);
+
+    let mut total_bytes: usize = 0;
+    while let Some(res) = stream.next().await {
+        let (index, chunk) = res?;
+        total_bytes += chunk.len();
+        ordered_chunks[index] = Some(chunk);
+    }
+
+    let mut combined = Vec::with_capacity(total_bytes);
+    for chunk in ordered_chunks.into_iter().flatten() {
+        combined.extend_from_slice(&chunk);
+    }
+    if combined.is_empty() {
+        return Err(cache_error("HLS assembly produced empty audio"));
+    }
+    Ok(combined)
 }
 
 /**
@@ -4735,6 +4952,8 @@ fn open_native_audio_reader(
                 if file_len > 0 {
                     let fallback_mime = match &source {
                         NativeAudioSource::Stream { mime_type, .. } => mime_type.clone(),
+                        NativeAudioSource::Hls { mime_type, .. } => mime_type.clone(),
+                        NativeAudioSource::Bytes { mime_type, .. } => mime_type.clone(),
                         NativeAudioSource::Offline { mime_type, .. } => mime_type.clone(),
                         NativeAudioSource::File { .. } => "audio/mp4".to_string(),
                     };
@@ -4785,6 +5004,28 @@ fn open_native_audio_reader(
                 reader: Box::new(audio::BufferReader::new(Arc::clone(&buffer))),
                 mime_type,
                 buffer: Some(buffer),
+            })
+        }
+        NativeAudioSource::Hls { .. } => {
+            return Err(cache_error("HLS source must be resolved before opening reader"));
+        }
+        NativeAudioSource::Bytes { bytes_base64, mime_type } => {
+            let bytes = STANDARD
+                .decode(bytes_base64.trim())
+                .map_err(|error| cache_error(format!("audio bytes decode failed: {error}")))?;
+            if bytes.is_empty() {
+                return Err(cache_error("audio bytes payload is empty."));
+            }
+            save_stream_to_disk_cache(app, track_id, &bytes);
+            let mut cursor = std::io::Cursor::new(bytes);
+            let detected = match opus_source::sniff_container_mime(&mut cursor) {
+                Ok(Some(sniffed)) if sniffed != mime_type => sniffed.to_string(),
+                _ => mime_type,
+            };
+            Ok(NativeAudioReader {
+                mime_type: detected,
+                reader: Box::new(cursor),
+                buffer: None,
             })
         }
         NativeAudioSource::Offline { track_id, mime_type } => {
@@ -4883,25 +5124,80 @@ async fn native_audio_load(
     duration_sec: Option<f64>,
     standby: Option<bool>,
 ) -> Result<f64, CommandError> {
+    let resolved_source = match source {
+        NativeAudioSource::Stream { url, mime_type, cookie } => {
+            let has_clen = url::Url::parse(&url)
+                .ok()
+                .and_then(|parsed| signed_content_length(&parsed))
+                .unwrap_or(0)
+                > 0;
+            let has_disk_cache = audio_cache_entry_path(&app, &track_id)
+                .map(|path| path.is_file())
+                .unwrap_or(false);
+            if !has_clen && !has_disk_cache {
+                let bytes = fetch_generic_audio_bytes(&url, &track_id).await?;
+                save_stream_to_disk_cache(&app, &track_id, &bytes);
+                let cached_ok = audio_cache_entry_path(&app, &track_id)
+                    .map(|path| path.is_file())
+                    .unwrap_or(false);
+                if cached_ok {
+                    NativeAudioSource::Stream { url, mime_type, cookie }
+                } else {
+                    NativeAudioSource::Bytes {
+                        bytes_base64: STANDARD.encode(&bytes),
+                        mime_type,
+                    }
+                }
+            } else {
+                NativeAudioSource::Stream { url, mime_type, cookie }
+            }
+        }
+        NativeAudioSource::Hls { url, mime_type } => {
+            let has_disk_cache = audio_cache_entry_path(&app, &track_id)
+                .map(|path| path.is_file())
+                .unwrap_or(false);
+            if has_disk_cache {
+                NativeAudioSource::Bytes { bytes_base64: String::new(), mime_type }
+            } else {
+                let bytes = fetch_hls_audio_bytes(&url, &track_id).await?;
+                save_stream_to_disk_cache(&app, &track_id, &bytes);
+                let cached_ok = audio_cache_entry_path(&app, &track_id)
+                    .map(|path| path.is_file())
+                    .unwrap_or(false);
+                if cached_ok {
+                    NativeAudioSource::Bytes { bytes_base64: String::new(), mime_type }
+                } else {
+                    NativeAudioSource::Bytes {
+                        bytes_base64: STANDARD.encode(&bytes),
+                        mime_type,
+                    }
+                }
+            }
+        }
+        other => other,
+    };
     let NativeAudioReader { reader, mime_type, buffer } =
-        open_native_audio_reader(&app, &track_id, source, standby.unwrap_or(false))?;
+        open_native_audio_reader(&app, &track_id, resolved_source, standby.unwrap_or(false))?;
     let started_at = Instant::now();
 
     let decoded = tauri::async_runtime::spawn_blocking(move || {
         /*
          * Opus goes to libopus, everything else to rodio.
-         *
-         * Not a preference — symphonia has no Opus decoder at all, and rodio can only offer
-         * what symphonia implements. WebM/Opus is the majority of what YouTube serves at
-         * `high`, and the only audio offered for a large share of tracks, so this branch is
-         * most of playback rather than an edge case.
+         * Wrapped in catch_unwind so a malformed stream header or corrupted container
+         * inside symphonia/rodio returns an error instead of crashing the whole app.
          */
-        if opus_source::is_opus(&mime_type) {
-            return opus_source::OpusSource::new(reader, &mime_type).map(wrap_source);
+        let decode_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            if opus_source::is_opus(&mime_type) {
+                return opus_source::OpusSource::new(reader, &mime_type).map(wrap_source);
+            }
+            rodio::Decoder::new(reader)
+                .map(wrap_source)
+                .map_err(|error| format!("audio decode failed: {error}"))
+        }));
+        match decode_result {
+            Ok(result) => result,
+            Err(_) => Err("audio decoder recovered from malformed stream".to_string()),
         }
-        rodio::Decoder::new(reader)
-            .map(wrap_source)
-            .map_err(|error| format!("audio decode failed: {error}"))
     })
     .await
     .map_err(|error| cache_error(format!("audio decode task failed: {error}")))?;
@@ -5045,6 +5341,35 @@ fn native_audio_set_rate(
     rate: f32,
 ) -> Result<(), CommandError> {
     state.send(audio::Command::Rate(rate)).map_err(cache_error)
+}
+
+#[tauri::command]
+fn native_audio_set_effects(
+    state: tauri::State<'_, audio::NativeAudio>,
+    is_eq_enabled: bool,
+    eq_gains: Vec<f32>,
+    is_reverb_enabled: bool,
+    reverb_level: f32,
+    pitch_shift_ratio: f32,
+    sink_speed: f32,
+) -> Result<(), CommandError> {
+    let mut gains = [0.0_f32; 10];
+    for (i, v) in eq_gains.into_iter().take(10).enumerate() {
+        gains[i] = v;
+    }
+    state
+        .send(audio::Command::Effects {
+            sink_speed,
+            settings: audio_dsp::DspSettings {
+                is_eq_enabled,
+                eq_gains: gains,
+                is_reverb_enabled,
+                reverb_level,
+                pitch_shift_ratio,
+                sink_speed,
+            },
+        })
+        .map_err(cache_error)
 }
 
 /// Hands playback to the standby deck, over an equal-power crossfade when `fade_ms` is above
@@ -5227,12 +5552,18 @@ fn app_set_fullscreen(app: tauri::AppHandle, fullscreen: bool) -> Result<(), Com
             .map_err(cache_error)?;
         return Ok(());
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(all(desktop, not(target_os = "windows")))]
     {
         use tauri::Manager;
         if let Some(window) = app.get_webview_window("main").or_else(|| app.webview_windows().values().next().cloned()) {
             let _ = window.set_fullscreen(fullscreen);
         }
+        Ok(())
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = fullscreen;
+        let _ = app;
         Ok(())
     }
 }
@@ -5244,7 +5575,7 @@ fn app_is_fullscreen(app: tauri::AppHandle) -> Result<bool, CommandError> {
     {
         return Ok(windows_fullscreen::implementation::is_fullscreen(&app));
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(all(desktop, not(target_os = "windows")))]
     {
         use tauri::Manager;
         if let Some(window) = app.get_webview_window("main").or_else(|| app.webview_windows().values().next().cloned()) {
@@ -5252,6 +5583,11 @@ fn app_is_fullscreen(app: tauri::AppHandle) -> Result<bool, CommandError> {
         } else {
             Ok(false)
         }
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = app;
+        Ok(false)
     }
 }
 
@@ -5979,24 +6315,36 @@ fn discord_rpc_update(
     artist: String,
     album: String,
     artwork_url: Option<String>,
+    small_image_url: Option<String>,
     song_url: Option<String>,
     artist_url: Option<String>,
     album_url: Option<String>,
     duration: u64,
     current_time: u64,
     is_playing: bool,
+    status_display_type: Option<u8>,
+    show_timestamps: Option<bool>,
+    button_label: Option<String>,
+    button_url: Option<String>,
+    client_id: Option<String>,
 ) -> Result<(), CommandError> {
     let data = discord_rpc::DiscordPresenceData {
         title,
         artist,
         album,
         artwork_url,
+        small_image_url,
         song_url,
         artist_url,
         album_url,
         duration,
         current_time,
         is_playing,
+        status_display_type,
+        show_timestamps,
+        button_label,
+        button_url,
+        client_id,
     };
 
     match discord_manager.lock() {
@@ -6039,10 +6387,11 @@ fn discord_rpc_init(
         '_,
         std::sync::Arc<std::sync::Mutex<discord_rpc::DiscordRpcManager>>,
     >,
+    client_id: Option<String>,
 ) -> Result<(), CommandError> {
     match discord_manager.lock() {
         Ok(manager) => {
-            if let Err(e) = manager.connect() {
+            if let Err(e) = manager.connect_with_client_id(client_id.as_deref()) {
                 eprintln!("[internal][discord_rpc] failed to initialize: {}", e);
                 return Err(CommandError {
                     message: format!("Failed to connect to Discord: {}", e),
@@ -6123,6 +6472,8 @@ pub struct OAuthPayload {
     pub access_token: Option<String>,
     #[serde(alias = "refresh_token")]
     pub refresh_token: Option<String>,
+    #[serde(alias = "provider_token")]
+    pub provider_token: Option<String>,
     #[serde(alias = "error_description")]
     pub error: Option<String>,
 }
@@ -6151,12 +6502,12 @@ async fn run_oauth_loopback_server(
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>OpenTune - Signed In</title>
+  <title>OpenTune</title>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <style>
     body {
-      background-color: #0b0f17;
-      color: #f3f4f6;
+      background-color: #050506;
+      color: #a1a1aa;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       display: flex;
       align-items: center;
@@ -6165,59 +6516,49 @@ async fn run_oauth_loopback_server(
       margin: 0;
       padding: 20px;
       box-sizing: border-box;
-    }
-    .card {
-      background: #111827;
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      border-radius: 20px;
-      padding: 36px 40px;
       text-align: center;
-      max-width: 420px;
-      width: 100%;
-      box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.7);
+      font-size: 13px;
     }
-    .icon {
-      width: 52px;
-      height: 52px;
-      background: rgba(16, 185, 129, 0.15);
-      border-radius: 50%;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      margin: 0 auto 20px;
-      color: #10b981;
-    }
-    h2 { margin: 0 0 10px; font-size: 22px; font-weight: 700; color: #ffffff; }
-    p { margin: 0; font-size: 14px; color: #9ca3af; line-height: 1.6; }
-    .status { margin-top: 18px; font-size: 13px; color: #10b981; font-weight: 500; }
+    .err { color: #f87171; font-weight: 500; }
   </style>
 </head>
 <body>
-  <div class="card">
-    <div class="icon">
-      <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M20 6L9 17l-5-5"/>
-      </svg>
-    </div>
-    <h2>Successfully Signed In!</h2>
-    <p>Your OpenTune account is now authenticated. You can safely close this tab and return to the app.</p>
-    <div class="status" id="status">Syncing with OpenTune...</div>
-  </div>
+  <div id="msg"></div>
   <script>
     (function() {
       const hash = window.location.hash ? window.location.hash.substring(1) : '';
       const search = window.location.search ? window.location.search.substring(1) : '';
-      const params = new URLSearchParams(hash || search);
-      
+      const hashParams = new URLSearchParams(hash);
+      const searchParams = new URLSearchParams(search);
+      const pick = function(k) { return hashParams.get(k) || searchParams.get(k); };
+
+      const rawErr = pick('error_description') || pick('error');
+      let decodedErr = rawErr;
+      if (rawErr) {
+        try { decodedErr = decodeURIComponent(rawErr); } catch(e) {}
+      }
+
       const payload = {
-        code: params.get('code'),
-        accessToken: params.get('access_token'),
-        refreshToken: params.get('refresh_token'),
-        error: params.get('error') || params.get('error_description')
+        code: pick('code'),
+        accessToken: pick('access_token'),
+        refreshToken: pick('refresh_token'),
+        providerToken: pick('provider_token'),
+        error: decodedErr
       };
+
+      const msgEl = document.getElementById('msg');
+      if (payload.error && msgEl) {
+        msgEl.className = 'err';
+        msgEl.innerText = payload.error;
+      }
 
       const raw = hash || search;
       const handshakeUrl = '/token_handshake' + (raw ? ('?' + raw) : '');
+
+      function tryClose() {
+        try { window.close(); } catch(e) {}
+        try { window.open('', '_self'); window.close(); } catch(e) {}
+      }
 
       function sendHandshake() {
         return fetch(handshakeUrl, {
@@ -6232,13 +6573,15 @@ async fn run_oauth_loopback_server(
         });
       }
 
-      sendHandshake().then(function() {
-        const el = document.getElementById('status');
-        if (el) el.innerText = 'Connected! You may close this tab.';
-        setTimeout(function() { try { window.close(); } catch(e){} }, 2000);
-      }).catch(function() {
-        const el = document.getElementById('status');
-        if (el) el.innerText = 'Connected! Return to OpenTune.';
+      sendHandshake().finally(function() {
+        if (!payload.error) {
+          tryClose();
+          setTimeout(function() {
+            if (msgEl && !msgEl.innerText) {
+              msgEl.innerText = 'Returning to OpenTune — you can close this tab.';
+            }
+          }, 300);
+        }
       });
     })();
   </script>
@@ -6341,6 +6684,8 @@ async fn run_oauth_loopback_server(
                             payload.access_token = Some(v.into_owned());
                         } else if k == "refresh_token" || k == "refreshToken" {
                             payload.refresh_token = Some(v.into_owned());
+                        } else if k == "provider_token" || k == "providerToken" {
+                            payload.provider_token = Some(v.into_owned());
                         } else if k == "error" || k == "error_description" {
                             payload.error = Some(v.into_owned());
                         }
@@ -6354,6 +6699,7 @@ async fn run_oauth_loopback_server(
                             if payload.code.is_none() { payload.code = parsed.code; }
                             if payload.access_token.is_none() { payload.access_token = parsed.access_token; }
                             if payload.refresh_token.is_none() { payload.refresh_token = parsed.refresh_token; }
+                            if payload.provider_token.is_none() { payload.provider_token = parsed.provider_token; }
                             if payload.error.is_none() { payload.error = parsed.error; }
                         } else {
                             for (k, v) in url::form_urlencoded::parse(body.as_bytes()) {
@@ -6364,6 +6710,8 @@ async fn run_oauth_loopback_server(
                                     payload.access_token = Some(v.into_owned());
                                 } else if (k == "refresh_token" || k == "refreshToken") && payload.refresh_token.is_none() {
                                     payload.refresh_token = Some(v.into_owned());
+                                } else if (k == "provider_token" || k == "providerToken") && payload.provider_token.is_none() {
+                                    payload.provider_token = Some(v.into_owned());
                                 } else if (k == "error" || k == "error_description") && payload.error.is_none() {
                                     payload.error = Some(v.into_owned());
                                 }
@@ -6425,6 +6773,7 @@ async fn run_oauth_loopback_server(
                             error,
                             access_token,
                             refresh_token,
+                            provider_token: None,
                         }));
                     }
                     break;
@@ -6454,6 +6803,22 @@ async fn run_oauth_loopback_server(
 async fn prepare_oauth_listener(
     state: tauri::State<'_, OAuthServerState>,
 ) -> Result<u16, CommandError> {
+    // Cancel any previous lingering OAuth listener so port 8000 is released before rebinding.
+    let had_previous = {
+        let mut lock = state.0.lock().await;
+        if let Some(mut old) = lock.take() {
+            if let Some(tx) = old.cancel_tx.take() {
+                let _ = tx.send(());
+            }
+            true
+        } else {
+            false
+        }
+    };
+    if had_previous {
+        tokio::time::sleep(tokio::time::Duration::from_millis(60)).await;
+    }
+
     let (ipv4, port) = match tokio::net::TcpListener::bind("127.0.0.1:8000").await {
         Ok(l) => (l, 8000),
         Err(_) => match tokio::net::TcpListener::bind("127.0.0.1:8001").await {
@@ -6485,6 +6850,7 @@ async fn prepare_oauth_listener(
 
 #[tauri::command]
 async fn wait_for_oauth_callback(
+    app: tauri::AppHandle,
     state: tauri::State<'_, OAuthServerState>,
 ) -> Result<OAuthPayload, CommandError> {
     let rx = {
@@ -6512,6 +6878,12 @@ async fn wait_for_oauth_callback(
 
     let mut lock = state.0.lock().await;
     *lock = None;
+
+    if let Some(main_win) = app.get_webview_window("main") {
+        let _ = main_win.unminimize();
+        let _ = main_win.show();
+        let _ = main_win.set_focus();
+    }
 
     result
 }
@@ -6541,26 +6913,23 @@ pub fn run() {
     #[allow(unused_mut)]
     let mut context = tauri::generate_context!();
     #[allow(unused_mut)]
-    let mut builder = tauri::Builder::default()
-        /*
-         * First among plugins, per the plugin's own docs — it is the one deciding whether this
-         * process gets to keep running at all, so everything else registering a window, a tray
-         * icon or a background task first would be work thrown away the instant a second launch
-         * turns out to be redundant.
-         *
-         * The callback runs in the *original* process when a second launch is attempted; a
-         * second launch's own `main` never reaches this builder at all, since the plugin exits
-         * it immediately. Reuses the tray's own "bring to front" — a second launch is exactly
-         * that, wherever it came from.
-         */
-        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            show_main_window(app);
-            for arg in argv {
-                if arg.starts_with("opentune://") {
-                    let _ = app.emit("deep-link-received", arg);
+    let mut builder = tauri::Builder::default();
+
+    #[cfg(desktop)]
+    {
+        builder = builder
+            .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+                show_main_window(app);
+                for arg in argv {
+                    if arg.starts_with("opentune://") {
+                        let _ = app.emit("deep-link-received", arg);
+                    }
                 }
-            }
-        }))
+            }))
+            .plugin(tauri_plugin_autostart::Builder::new().build());
+    }
+
+    builder = builder
         .manage(initial_link_state)
         .manage(OAuthServerState(std::sync::Arc::new(tokio::sync::Mutex::new(None))))
         .manage(CacheLock(Mutex::new(())))
@@ -6568,14 +6937,13 @@ pub fn run() {
         .manage(AccountStoreLock(Mutex::new(())))
         .manage(YoutubeCookieJar(Mutex::new(CookieJarState::default())))
         .manage(discord_manager)
-        .plugin(tauri_plugin_autostart::Builder::new().build())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init());
 
-    #[cfg(not(debug_assertions))]
+    #[cfg(all(desktop, not(debug_assertions)))]
     {
         let port = pick_unused_port().expect("failed to find an unused localhost port");
         let url: url::Url = format!("http://localhost:{}", port)
@@ -6707,6 +7075,7 @@ pub fn run() {
             native_audio_seek,
             native_audio_set_volume,
             native_audio_set_rate,
+            native_audio_set_effects,
             native_audio_transition,
             native_audio_has_standby,
             native_audio_drop_standby,

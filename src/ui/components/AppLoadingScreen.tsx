@@ -1,4 +1,6 @@
 import { motion } from "motion/react";
+import { LottieAnimation } from "@/components/motion/player-animations";
+import { useReduceMotion } from "../settings/renderEffects";
 import { cn } from "@/lib/utils";
 import appIcon from "../../../assets/img/icon.png";
 import openTuneText from "../../../assets/img/opentune-text.png";
@@ -36,6 +38,7 @@ interface AppLoadingScreenProps {
 
 export function AppLoadingScreen({ isLeaving }: AppLoadingScreenProps) {
   const loadingLine = LOADING_LINES[Math.floor(Math.random() * LOADING_LINES.length)];
+  const reduceMotion = useReduceMotion();
 
   return (
     <div
@@ -65,8 +68,9 @@ export function AppLoadingScreen({ isLeaving }: AppLoadingScreenProps) {
           <img src={openTuneText} alt="OpenTune" className="h-6 w-auto object-contain" />
         </motion.div>
 
-      <div className="flex items-end gap-4">
-       {/*  <AudioLoader /> */}  <strong className="text-sm font-medium text-foreground">{loadingLine}</strong>
+      <div className="flex items-center gap-2.5">
+        <LottieAnimation reduceMotion={reduceMotion} className="size-7 shrink-0" />
+        <strong className="text-sm font-medium text-foreground">{loadingLine}</strong>
       </div>
         
       </div>

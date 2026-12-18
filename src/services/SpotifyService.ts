@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { logInternalError, logInternalInfo, logInternalWarn } from "../internal/logging";
 import { tauriFetch } from "../datasource/youtube/tauriFetch";
+import { resolveFallbackCoverArt } from "./ExternalMusicApis";
 
 export interface SpotifyTopCity {
   city: string;
@@ -37,6 +38,7 @@ export interface SpotifyArtistOverview {
   uri: string;
   spotifyId: string;
   name: string;
+  verified?: boolean;
   monthlyListeners: number;
   followers: number;
   worldRank?: number;
@@ -79,6 +81,58 @@ export interface SpotifyAlbumMetadata {
   copyrights: string[];
   trackCount: number;
   tracks: SpotifyAlbumTrack[];
+}
+
+export interface SpotifyCatalogTrack {
+  id: string;
+  spotifyId: string;
+  title: string;
+  artist: string;
+  album?: string;
+  artworkUrl?: string;
+  durationSec?: number;
+  duration?: string;
+  isExplicit?: boolean;
+}
+
+export interface SpotifyCatalogArtist {
+  id: string;
+  name: string;
+  artworkUrl?: string;
+  uri: string;
+}
+
+export interface SpotifyCatalogAlbum {
+  id: string;
+  title: string;
+  artist: string;
+  artworkUrl?: string;
+  year?: string;
+  releaseType?: "album" | "single" | "ep";
+}
+
+export interface SpotifyCatalogPlaylist {
+  id: string;
+  title: string;
+  owner: string;
+  artworkUrl?: string;
+}
+
+export interface SpotifyCatalogSearchResult {
+  tracks: SpotifyCatalogTrack[];
+  artists: SpotifyCatalogArtist[];
+  albums: SpotifyCatalogAlbum[];
+  playlists: SpotifyCatalogPlaylist[];
+}
+
+const CATALOG_CACHE_TTL_MS = 5 * 60 * 1000;
+const CATALOG_CACHE_MAX = 40;
+const catalogSearchCache = new Map<string, { data: SpotifyCatalogSearchResult; at: number }>();
+
+function formatSpotifyDurationSec(sec: number): string {
+  const mins = Math.floor(sec / 60);
+  const rem = sec % 60;
+  return `${mins}:${rem.toString().padStart(2, "0")}`;
 }
 
 /**
@@ -345,12 +399,51 @@ class SpotifyServiceManager {
     return null;
   }
 
+  private inFlightAvatarMap = new Map<string, Promise<string | null>>();
+
   /**
-   * Fast avatar resolver that returns Spotify artist avatar URL or null.
+   * Fast avatar resolver that returns Spotify artist avatar URL or null (with single-call search + Deezer fallback + dedupe).
    */
   async getArtistAvatar(artistName: string): Promise<string | null> {
-    const overview = await this.getArtistOverview(artistName).catch(() => null);
-    return overview?.avatarUrl || null;
+    const cleanName = artistName.split(/,|&|\bfeat\.?\b|\bft\.?\b/i)[0]?.trim() || artistName.trim();
+    if (!cleanName) return null;
+    const key = cleanName.toLowerCase();
+    const cached = getPersistentAvatar(key);
+    if (cached) return cached;
+
+    const existing = this.inFlightAvatarMap.get(key);
+    if (existing) return existing;
+
+    const promise = (async () => {
+      try {
+        const artists = await this.searchArtists(cleanName, 1);
+        const url = artists[0]?.artworkUrl || null;
+        if (url) {
+          setPersistentAvatar(key, url);
+          return url;
+        }
+        // Fast public Deezer artist fallback
+        try {
+          const res = await tauriFetch(
+            `https://api.deezer.com/search/artist?q=${encodeURIComponent(cleanName)}&limit=1`,
+          );
+          if (res.ok) {
+            const json = (await res.json()) as { data?: Array<{ picture_medium?: string; picture_big?: string }> };
+            const dzUrl = json.data?.[0]?.picture_big || json.data?.[0]?.picture_medium || null;
+            if (dzUrl) {
+              setPersistentAvatar(key, dzUrl);
+              return dzUrl;
+            }
+          }
+        } catch {}
+        return null;
+      } finally {
+        this.inFlightAvatarMap.delete(key);
+      }
+    })();
+
+    this.inFlightAvatarMap.set(key, promise);
+    return promise;
   }
 
   /**
@@ -390,6 +483,137 @@ class SpotifyServiceManager {
       return artists;
     } catch {
       return [];
+    }
+  }
+
+  /**
+   * Multi-entity catalog search via Spotify Pathfinder (anonymous guest token, no account required).
+   * Returns tracks, artists, albums, and playlists for multi-source search enrichment and badges.
+   */
+  async searchCatalog(query: string, limit = 12): Promise<SpotifyCatalogSearchResult> {
+    const cleanQuery = query.trim();
+    const empty: SpotifyCatalogSearchResult = { tracks: [], artists: [], albums: [], playlists: [] };
+    if (!cleanQuery) return empty;
+
+    const cacheKey = `${cleanQuery.toLowerCase()}::${limit}`;
+    const cached = catalogSearchCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < CATALOG_CACHE_TTL_MS) {
+      return cached.data;
+    }
+
+    try {
+      const result = await this.callPathfinder<any>("searchDesktop", QUERY_HASHES.searchDesktop, {
+        searchTerm: cleanQuery,
+        offset: 0,
+        limit,
+        numberOfTopResults: 5,
+        includeAudiobooks: false,
+      });
+      const searchV2 = result?.data?.searchV2;
+      if (!searchV2) return empty;
+
+      const rawTracks: any[] = Array.isArray(searchV2?.tracksV2?.items)
+        ? searchV2.tracksV2.items
+        : Array.isArray(searchV2?.tracks?.items)
+          ? searchV2.tracks.items
+          : [];
+      const tracks: SpotifyCatalogTrack[] = [];
+      for (const item of rawTracks) {
+        const data = item?.item?.data ?? item?.data;
+        const uri = typeof data?.uri === "string" ? data.uri : "";
+        if (!uri.startsWith("spotify:track:")) continue;
+        const spotifyId = uri.slice("spotify:track:".length);
+        const title = typeof data?.name === "string" ? data.name.trim() : "";
+        if (!spotifyId || !title) continue;
+
+        const artistNames: string[] = Array.isArray(data?.artists?.items)
+          ? data.artists.items
+              .map((a: any) => (typeof a?.profile?.name === "string" ? a.profile.name.trim() : ""))
+              .filter(Boolean)
+          : [];
+        const durationMs =
+          typeof data?.duration?.totalMilliseconds === "number" ? data.duration.totalMilliseconds : 0;
+        const durationSec = durationMs > 0 ? Math.round(durationMs / 1000) : undefined;
+        const rating = String(data?.contentRating?.label ?? "").toUpperCase();
+        tracks.push({
+          id: uri,
+          spotifyId,
+          title,
+          artist: artistNames.join(", ") || "Unknown artist",
+          album: typeof data?.albumOfTrack?.name === "string" ? data.albumOfTrack.name.trim() || undefined : undefined,
+          artworkUrl: getHighestResSource(data?.albumOfTrack?.coverArt?.sources),
+          durationSec,
+          duration: durationSec ? formatSpotifyDurationSec(durationSec) : undefined,
+          isExplicit: rating === "EXPLICIT" ? true : undefined,
+        });
+      }
+
+      const rawArtists: any[] = Array.isArray(searchV2?.artists?.items) ? searchV2.artists.items : [];
+      const artists: SpotifyCatalogArtist[] = [];
+      for (const item of rawArtists) {
+        const data = item?.data;
+        const name = typeof data?.profile?.name === "string" ? data.profile.name.trim() : "";
+        const uri = typeof data?.uri === "string" ? data.uri : "";
+        if (!name || !uri) continue;
+        artists.push({
+          id: uri.replace(/^spotify:artist:/, ""),
+          name,
+          artworkUrl: getHighestResSource(data?.visuals?.avatarImage?.sources),
+          uri,
+        });
+      }
+
+      const rawAlbums: any[] = Array.isArray(searchV2?.albumsV2?.items)
+        ? searchV2.albumsV2.items
+        : Array.isArray(searchV2?.albums?.items)
+          ? searchV2.albums.items
+          : [];
+      const albums: SpotifyCatalogAlbum[] = [];
+      for (const item of rawAlbums) {
+        const data = item?.data ?? item;
+        const uri = typeof data?.uri === "string" ? data.uri : "";
+        const title = typeof data?.name === "string" ? data.name.trim() : "";
+        if (!uri || !title) continue;
+        const artistNames: string[] = Array.isArray(data?.artists?.items)
+          ? data.artists.items
+              .map((a: any) => (typeof a?.profile?.name === "string" ? a.profile.name.trim() : ""))
+              .filter(Boolean)
+          : [];
+        const rawType = String(data?.type ?? "").toLowerCase();
+        albums.push({
+          id: uri,
+          title,
+          artist: artistNames.join(", ") || "Unknown artist",
+          artworkUrl: getHighestResSource(data?.coverArt?.sources),
+          year: typeof data?.date?.year === "number" ? String(data.date.year) : undefined,
+          releaseType: rawType === "single" ? "single" : rawType === "ep" ? "ep" : "album",
+        });
+      }
+
+      const rawPlaylists: any[] = Array.isArray(searchV2?.playlists?.items) ? searchV2.playlists.items : [];
+      const playlists: SpotifyCatalogPlaylist[] = [];
+      for (const item of rawPlaylists) {
+        const data = item?.data;
+        const uri = typeof data?.uri === "string" ? data.uri : "";
+        const title = typeof data?.name === "string" ? data.name.trim() : "";
+        if (!uri || !title) continue;
+        playlists.push({
+          id: uri,
+          title,
+          owner: typeof data?.ownerV2?.data?.name === "string" ? data.ownerV2.data.name : "Spotify",
+          artworkUrl: getHighestResSource(data?.images?.items?.[0]?.sources),
+        });
+      }
+
+      const payload: SpotifyCatalogSearchResult = { tracks, artists, albums, playlists };
+      if (catalogSearchCache.size >= CATALOG_CACHE_MAX) {
+        const oldestKey = catalogSearchCache.keys().next().value;
+        if (oldestKey !== undefined) catalogSearchCache.delete(oldestKey);
+      }
+      catalogSearchCache.set(cacheKey, { data: payload, at: Date.now() });
+      return payload;
+    } catch {
+      return empty;
     }
   }
 
@@ -603,7 +827,7 @@ class SpotifyServiceManager {
 
     if (typeof localStorage !== "undefined") {
       try {
-        const raw = localStorage.getItem(`sp_ov_v2_${cacheKey}`);
+        const raw = localStorage.getItem(`sp_ov_v3_${cacheKey}`);
         if (raw) {
           const parsed = JSON.parse(raw);
           if (parsed && Date.now() - parsed.timestamp < 3600_000 * 72) {
@@ -696,6 +920,7 @@ class SpotifyServiceManager {
       uri,
       spotifyId,
       name: profile.name || "",
+      verified: profile.verified === true,
       monthlyListeners: Number(stats.monthlyListeners) || 0,
       followers: Number(stats.followers) || 0,
       worldRank: Number(stats.worldRank) || undefined,
@@ -714,8 +939,8 @@ class SpotifyServiceManager {
     this.artistOverviewCache.set(uri.toLowerCase(), { data: overview, timestamp: Date.now() });
     if (typeof localStorage !== "undefined") {
       try {
-        localStorage.setItem(`sp_ov_v2_${cacheKey}`, JSON.stringify({ data: overview, timestamp: Date.now() }));
-        localStorage.setItem(`sp_ov_v2_${uri.toLowerCase()}`, JSON.stringify({ data: overview, timestamp: Date.now() }));
+        localStorage.setItem(`sp_ov_v3_${cacheKey}`, JSON.stringify({ data: overview, timestamp: Date.now() }));
+        localStorage.setItem(`sp_ov_v3_${uri.toLowerCase()}`, JSON.stringify({ data: overview, timestamp: Date.now() }));
       } catch {}
     }
     return overview;
@@ -1031,6 +1256,10 @@ class SpotifyServiceManager {
         bestScore = score;
         bestCover = coverUrl;
       }
+    }
+
+    if (!bestCover) {
+      bestCover = await resolveFallbackCoverArt(cleanTitle, cleanArtist, album).catch(() => null);
     }
 
     // Cache misses too — briefly (1 day) — so absent tracks do not re-search forever
@@ -1416,34 +1645,65 @@ export interface SpotifyTrackCredits {
 
 export const SpotifyService = new SpotifyServiceManager();
 
+const AVATAR_CACHE_STORAGE_KEY = "opentune:artist-avatars-v1";
 const spotifyAvatarMemory = new Map<string, string>();
 
+function hydrateAvatarMemory(): void {
+  if (typeof window === "undefined" || spotifyAvatarMemory.size > 0) return;
+  try {
+    const raw = localStorage.getItem(AVATAR_CACHE_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as Record<string, string>;
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === "string" && v.startsWith("http")) spotifyAvatarMemory.set(k, v);
+    }
+  } catch {}
+}
+
+function getPersistentAvatar(key: string): string | undefined {
+  hydrateAvatarMemory();
+  return spotifyAvatarMemory.get(key);
+}
+
+function setPersistentAvatar(key: string, url: string): void {
+  hydrateAvatarMemory();
+  spotifyAvatarMemory.set(key, url);
+  if (typeof window === "undefined") return;
+  try {
+    const entries = Array.from(spotifyAvatarMemory.entries()).slice(-350);
+    localStorage.setItem(AVATAR_CACHE_STORAGE_KEY, JSON.stringify(Object.fromEntries(entries)));
+  } catch {}
+}
+
 /**
- * Resolves artist avatar prioritizing Spotify, with instant memory caching
- * and automatic fallback to YouTube Music artwork.
+ * Resolves artist avatar prioritizing Spotify, with instant persistent caching
+ * and immediate reset on artist switch so stale PFPs never linger.
  */
 export function useSpotifyArtistAvatar(artistName?: string, fallbackUrl?: string): string | undefined {
+  const cleanName = artistName?.split(/,|&|\bfeat\.?\b|\bft\.?\b/i)[0]?.trim() || "";
   const [avatar, setAvatar] = useState<string | undefined>(() => {
-    if (!artistName) return fallbackUrl;
-    return spotifyAvatarMemory.get(artistName.trim().toLowerCase()) || fallbackUrl;
+    if (!cleanName) return fallbackUrl;
+    return getPersistentAvatar(cleanName.toLowerCase()) || fallbackUrl;
   });
 
   useEffect(() => {
-    if (!artistName?.trim()) {
+    if (!cleanName) {
       setAvatar(fallbackUrl);
       return;
     }
-    const key = artistName.trim().toLowerCase();
-    const cached = spotifyAvatarMemory.get(key);
+    const key = cleanName.toLowerCase();
+    const cached = getPersistentAvatar(key);
     if (cached) {
       setAvatar(cached);
       return;
     }
+    // Reset immediately to fallback while fetching so previous artist's PFP doesn't linger
+    setAvatar(fallbackUrl);
     let active = true;
-    void SpotifyService.getArtistAvatar(artistName).then((url) => {
+    void SpotifyService.getArtistAvatar(cleanName).then((url) => {
       if (!active) return;
       if (url) {
-        spotifyAvatarMemory.set(key, url);
+        setPersistentAvatar(key, url);
         setAvatar(url);
       } else {
         setAvatar(fallbackUrl);
@@ -1452,9 +1712,52 @@ export function useSpotifyArtistAvatar(artistName?: string, fallbackUrl?: string
     return () => {
       active = false;
     };
-  }, [artistName, fallbackUrl]);
+  }, [cleanName, fallbackUrl]);
 
   return avatar;
+}
+
+/**
+ * Resolves multiple artist avatars (up to 3) in parallel with instant persistent cache.
+ */
+export function useSpotifyArtistAvatars(artistNames: readonly string[]): string[] {
+  const key = artistNames.map((n) => n.trim()).filter(Boolean).slice(0, 3).join("\0");
+  const [avatars, setAvatars] = useState<string[]>(() => {
+    if (!key) return [];
+    return key
+      .split("\0")
+      .map((name) => getPersistentAvatar(name.toLowerCase()) || "")
+      .filter(Boolean);
+  });
+
+  useEffect(() => {
+    const names = key ? key.split("\0") : [];
+    if (names.length === 0) {
+      setAvatars([]);
+      return;
+    }
+
+    const immediate = names
+      .map((name) => getPersistentAvatar(name.toLowerCase()))
+      .filter((url): url is string => Boolean(url));
+    setAvatars(immediate);
+
+    if (immediate.length === names.length) return;
+
+    let active = true;
+    void Promise.all(names.map((name) => SpotifyService.getArtistAvatar(name).catch(() => null))).then(
+      (results) => {
+        if (!active) return;
+        const resolved = results.filter((url): url is string => Boolean(url));
+        setAvatars(resolved);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [key]);
+
+  return avatars;
 }
 
 /**
@@ -1482,6 +1785,7 @@ export function useSpotifyTrackCover(
       setCover(cached);
       return;
     }
+    setCover(fallbackUrl);
     let active = true;
     void SpotifyService.getTrackCoverUrl(trackTitle, artistName || "", albumName).then((url) => {
       if (active && url) {

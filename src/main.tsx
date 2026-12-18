@@ -7,6 +7,13 @@ import { logInternalError, logInternalInfo } from "./internal/logging";
 import { applyPaperPcMode, hydratePaperPcMode } from "./ui/settings/paperPcMode";
 import { applyTheme, hydrateTheme, watchSystemTheme } from "./ui/settings/theme";
 import {
+  applyAccentColor,
+  applyAppLanguage,
+  hydrateAccentAndLanguage,
+} from "./ui/settings/accentAndLanguage";
+import { hydratePlaybackPreferences } from "./ui/settings/playbackPreferences";
+import { hydrateOverlaySettings } from "./ui/settings/overlaySettings";
+import {
   applyNativeWindowControls,
   hydrateWindowControlSettings,
 } from "./ui/settings/windowControls";
@@ -50,8 +57,9 @@ import { hydrateLyricsSourcePreference } from "./internal/lyricsSourcePreference
 import { hydrateLyricsFontScale } from "./ui/settings/lyricsFontScale";
 import { hydrateLyricsTranslation } from "./ui/settings/lyricsTranslation";
 import { hydrateLyricsOffset } from "./ui/settings/lyricsOffset";
-import { hydrateLocalMusicFolder } from "./player/localFilesManager";
+import { hydrateLocalMusicFiles, hydrateLocalMusicFolder } from "./player/localFilesManager";
 import { hydrateFriendsListeningSettings } from "./lib/friendsListeningService";
+import { hydrateExternalApiSettings } from "./ui/settings/externalApis";
 import { hydratePlayerUISettings } from "./ui/stores/playerUIStore";
 import { isTauriEnvironment } from "./lib/oauthService";
 
@@ -176,9 +184,11 @@ function checkAndHandleWebOAuthCallback(): boolean {
       }
     }
 
-    try {
-      window.location.replace(`http://localhost:8000/callback` + hash);
-    } catch {}
+    if (!delivered) {
+      try {
+        window.location.replace(`http://localhost:8000/callback${search}${hash}`);
+      } catch {}
+    }
   };
 
   void deliverTokens();
@@ -198,6 +208,8 @@ applyPlatformAttributes();
 void detectTilingWindowManager();
 // Before React mounts: a late theme apply shows a flash of the wrong palette.
 applyTheme();
+applyAccentColor();
+applyAppLanguage();
 watchSystemTheme();
 applyStoredZoom();
 applyPaperPcMode();
@@ -214,6 +226,9 @@ void Promise.all([
   hydratePaperPcMode(),
   hydrateRenderEffects(),
   hydrateTheme(),
+  hydrateAccentAndLanguage(),
+  hydratePlaybackPreferences(),
+  hydrateOverlaySettings(),
   hydrateWindowControlSettings(),
   hydrateMediaSessionSettings(),
   hydratePlayerControlSettings(),
@@ -247,7 +262,9 @@ void Promise.all([
   hydrateLyricsOffset(),
   hydrateZoom(),
   hydrateLocalMusicFolder(),
+  hydrateLocalMusicFiles(),
   hydrateFriendsListeningSettings(),
+  hydrateExternalApiSettings(),
   hydratePlayerUISettings(),
 ]).catch((error) => {
   logInternalError("settings hydration failed", error);

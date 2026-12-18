@@ -65,6 +65,19 @@ const raced = [
 ];
 equal(pickBestLyrics(raced)?.source.id, "lrclib-exact", "rank wins over arrival order");
 
+const wordSynced = (count: number) => ({
+  ...synced(count),
+  isWordSynced: true,
+});
+equal(
+  pickBestLyrics([
+    { source: byId("lrclib-exact"), lyrics: synced(25) },
+    { source: byId("betterlyrics"), lyrics: wordSynced(25) },
+  ])?.source.id,
+  "betterlyrics",
+  "word/syllable-synced lyrics outrank line-only synced lyrics",
+);
+
 equal(
   pickBestLyrics([
     { source: byId("lrclib-exact"), lyrics: null },

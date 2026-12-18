@@ -77,6 +77,39 @@ export { BellRingIcon } from "@solar-icons/react/bold/bell-ring";
 export { UserIcon as MailIcon } from "@solar-icons/react/linear/user";
 export { LockIcon } from "@solar-icons/react/linear/lock";
 
+/* ── Liner Solar Controls & Navigation Icons ──────────────────────── */
+export { Tuning2Icon } from "@solar-icons/react/linear/tuning-2";
+export { PlaybackSpeedIcon } from "@solar-icons/react/linear/playback-speed";
+export { Widget5Icon } from "@solar-icons/react/linear/widget-5";
+export { MusicNote2Icon } from "@solar-icons/react/linear/music-note-2";
+export { UserRoundedIcon } from "@solar-icons/react/linear/user-rounded";
+export { VinylIcon } from "@solar-icons/react/linear/vinyl";
+export { PlaylistMinimalisticIcon } from "@solar-icons/react/linear/playlist-minimalistic";
+export { TrashBin2Icon } from "@solar-icons/react/linear/trash-bin-2";
+export { SidebarMinimalisticIcon } from "@solar-icons/react/linear/sidebar-minimalistic";
+export { MaximizeSquareMinimalisticIcon } from "@solar-icons/react/linear/maximize-square-minimalistic";
+
+export function SoundCloudIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      role="img"
+      aria-label="SoundCloud"
+      width="20"
+      height="12"
+      viewBox="0 0 20 12"
+      className={className ? `shrink-0 ${className}` : "shrink-0"}
+    >
+      <title>SoundCloud</title>
+      <g fill="currentColor">
+        <rect x="0.4" y="6.4" width="1.3" height="4" rx="0.65" />
+        <rect x="2.9" y="4.6" width="1.3" height="5.8" rx="0.65" />
+        <rect x="5.4" y="3.4" width="1.3" height="7" rx="0.65" />
+        <path d="M8.2 10.4V3.7C9 3 10 2.5 11.1 2.5C13.3 2.5 15.1 4.1 15.4 6.2C15.7 6.1 16.1 6 16.5 6C18.4 6 19.6 7.4 19.6 8.3C19.6 9.5 18.7 10.4 17.5 10.4Z" />
+      </g>
+    </svg>
+  );
+}
+
 /* ── Spotify Transport Controls ───────────────────────────────────── */
 export const PlayIcon: Icon = createSpotifyIcon(() => (
   <path d="M7.05 3.606 20.54 11.394a.7.7 0 0 1 0 1.212L7.05 20.394A.7.7 0 0 1 6 19.788V4.212a.7.7 0 0 1 1.05-.606z" />
@@ -100,7 +133,7 @@ export const SkipPreviousActiveIcon: Icon = SkipPreviousIcon;
 
 /* ── Spotify Playback Order (Shuffle & Repeat) ─────────────────────── */
 export const ShuffleIcon: Icon = createSpotifyIcon(() => (
-  <path d="M14.83 5.657a.75.75 0 0 1 1.06 0l4.243 4.243a.75.75 0 0 1 0 1.06l-4.243 4.243a.75.75 0 1 1-1.06-1.06l2.962-2.964H15c-2.3 0-3.9 1-5.1 2.3-1.1 1.2-1.8 2.8-2.5 4.5-.7 1.7-1.4 3.2-3.1 3.2a.75.75 0 0 1 0-1.5c1 0 1.5-.9 2.2-2.6.7-1.7 1.5-3.5 2.9-5C10.8 10.7 12.7 9.5 15 9.5h2.793l-2.963-2.783a.75.75 0 0 1 0-1.06zm0 9.5a.75.75 0 0 1 1.06 0l4.243 4.243a.75.75 0 0 1 0 1.06l-4.243 4.243a.75.75 0 1 1-1.06-1.06l2.962-2.964H15c-2.3 0-3.9-.9-5.1-2.2a11 11 0 0 1-1-1.3.75.75 0 1 1 1.25-.8c.3.4.6.8 1 1.2 1.1 1.1 2.3 1.6 3.85 1.6h2.793l-2.963-2.783a.75.75 0 0 1 0-1.06zM4.3 6.75a.75.75 0 0 1 .75.75c0 1.6.5 2.9 1.2 4.6l.01.03c.3.8.7 1.6 1 2.45a.75.75 0 1 1-1.37.59c-.4-.8-.7-1.6-1-2.47L4.88 12.4C4.2 10.7 3.5 9.2 3.5 7.5A.75.75 0 0 1 4.3 6.75z" />
+  <path stroke="currentColor" strokeWidth="0.35" d="M14.83 5.657a.75.75 0 0 1 1.06 0l4.243 4.243a.75.75 0 0 1 0 1.06l-4.243 4.243a.75.75 0 1 1-1.06-1.06l2.962-2.964H15c-2.3 0-3.9 1-5.1 2.3-1.1 1.2-1.8 2.8-2.5 4.5-.7 1.7-1.4 3.2-3.1 3.2a.75.75 0 0 1 0-1.5c1 0 1.5-.9 2.2-2.6.7-1.7 1.5-3.5 2.9-5C10.8 10.7 12.7 9.5 15 9.5h2.793l-2.963-2.783a.75.75 0 0 1 0-1.06zm0 9.5a.75.75 0 0 1 1.06 0l4.243 4.243a.75.75 0 0 1 0 1.06l-4.243 4.243a.75.75 0 1 1-1.06-1.06l2.962-2.964H15c-2.3 0-3.9-.9-5.1-2.2a11 11 0 0 1-1-1.3.75.75 0 1 1 1.25-.8c.3.4.6.8 1 1.2 1.1 1.1 2.3 1.6 3.85 1.6h2.793l-2.963-2.783a.75.75 0 0 1 0-1.06zM4.3 6.75a.75.75 0 0 1 .75.75c0 1.6.5 2.9 1.2 4.6l.01.03c.3.8.7 1.6 1 2.45a.75.75 0 1 1-1.37.59c-.4-.8-.7-1.6-1-2.47L4.88 12.4C4.2 10.7 3.5 9.2 3.5 7.5A.75.75 0 0 1 4.3 6.75z" />
 ));
 
 export const ShuffleActiveIcon: Icon = createSpotifyIcon(() => (
@@ -111,7 +144,7 @@ export const ShuffleActiveIcon: Icon = createSpotifyIcon(() => (
 ));
 
 export const RepeatIcon: Icon = createSpotifyIcon(() => (
-  <path d="M4 8.75A3.75 3.75 0 0 1 7.75 5h10.379l-1.94-1.94a.75.75 0 1 1 1.062-1.06l3.22 3.22a.75.75 0 0 1 0 1.06l-3.22 3.22a.75.75 0 1 1-1.06-1.06l1.939-1.94H7.75A2.25 2.25 0 0 0 5.5 8.75v3.5a.75.75 0 0 1-1.5 0v-3.5zm16 6.5A3.75 3.75 0 0 1 16.25 19H5.871l1.94 1.94a.75.75 0 1 1-1.062 1.06l-3.22-3.22a.75.75 0 0 1 0-1.06l3.22-3.22a.75.75 0 1 1 1.06 1.06L5.87 17.5h10.38a2.25 2.25 0 0 0 2.25-2.25v-3.5a.75.75 0 0 1 1.5 0v3.5z" />
+  <path stroke="currentColor" strokeWidth="0.35" d="M4 8.75A3.75 3.75 0 0 1 7.75 5h10.379l-1.94-1.94a.75.75 0 1 1 1.062-1.06l3.22 3.22a.75.75 0 0 1 0 1.06l-3.22 3.22a.75.75 0 1 1-1.06-1.06l1.939-1.94H7.75A2.25 2.25 0 0 0 5.5 8.75v3.5a.75.75 0 0 1-1.5 0v-3.5zm16 6.5A3.75 3.75 0 0 1 16.25 19H5.871l1.94 1.94a.75.75 0 1 1-1.062 1.06l-3.22-3.22a.75.75 0 0 1 0-1.06l3.22-3.22a.75.75 0 1 1 1.06 1.06L5.87 17.5h10.38a2.25 2.25 0 0 0 2.25-2.25v-3.5a.75.75 0 0 1 1.5 0v3.5z" />
 ));
 
 export const RepeatActiveIcon: Icon = createSpotifyIcon(() => (
@@ -150,7 +183,7 @@ export const HeartIcon: Icon = createSpotifyIcon(() => (
     d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"
     fill="none"
     stroke="currentColor"
-    strokeWidth="2"
+    strokeWidth="2.3"
     strokeLinecap="round"
     strokeLinejoin="round"
   />
@@ -169,7 +202,7 @@ export const BookmarkIcon: Icon = createSpotifyIcon(() => (
     d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"
     fill="none"
     stroke="currentColor"
-    strokeWidth="2"
+    strokeWidth="2.3"
     strokeLinecap="round"
     strokeLinejoin="round"
   />
@@ -219,7 +252,7 @@ export const LyricsIcon: Icon = createSpotifyIcon(() => (
 export const LyricsActiveIcon: Icon = LyricsIcon;
 
 export const HomeIcon: Icon = createSpotifyIcon(() => (
-  <path d="M12.5 3.247a1 1 0 0 0-1 0L4 7.577V20h4.5v-6a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v6H20V7.577l-7.5-4.33zM3 6.993l8.25-4.763a2.5 2.5 0 0 1 2.5 0L22 6.993V21a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1v-5h-4v5a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V6.993z" />
+  <path stroke="currentColor" strokeWidth="0.35" d="M12.5 3.247a1 1 0 0 0-1 0L4 7.577V20h4.5v-6a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v6H20V7.577l-7.5-4.33zM3 6.993l8.25-4.763a2.5 2.5 0 0 1 2.5 0L22 6.993V21a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1v-5h-4v5a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V6.993z" />
 ));
 
 export const HomeActiveIcon: Icon = createSpotifyIcon(() => (
@@ -227,7 +260,7 @@ export const HomeActiveIcon: Icon = createSpotifyIcon(() => (
 ));
 
 export const SearchIcon: Icon = createSpotifyIcon(() => (
-  <path d="M10.533 1.279c-5.18 0-9.407 4.14-9.407 9.279s4.226 9.279 9.407 9.279c2.234 0 4.29-.77 5.907-2.058l4.353 4.353a1 1 0 1 0 1.414-1.414l-4.344-4.344a9.157 9.157 0 0 0 2.077-5.816c0-5.14-4.226-9.279-9.407-9.279zm-7.407 9.279c0-4.006 3.302-7.279 7.407-7.279s7.407 3.273 7.407 7.279-3.302 7.279-7.407 7.279-7.407-3.273-7.407-7.279z" />
+  <path stroke="currentColor" strokeWidth="0.35" d="M10.533 1.279c-5.18 0-9.407 4.14-9.407 9.279s4.226 9.279 9.407 9.279c2.234 0 4.29-.77 5.907-2.058l4.353 4.353a1 1 0 1 0 1.414-1.414l-4.344-4.344a9.157 9.157 0 0 0 2.077-5.816c0-5.14-4.226-9.279-9.407-9.279zm-7.407 9.279c0-4.006 3.302-7.279 7.407-7.279s7.407 3.273 7.407 7.279-3.302 7.279-7.407 7.279-7.407-3.273-7.407-7.279z" />
 ));
 
 export const ZoomInIcon: Icon = createSpotifyIcon(() => (
@@ -269,7 +302,7 @@ export const FullScreenIcon: Icon = createSpotifyIcon(() => (
 export const QuitFullScreenIcon: Icon = FullScreenIcon;
 
 export const PlusIcon: Icon = createSpotifyIcon(() => (
-  <path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm1 11h4a1 1 0 0 1 0 2h-4v4a1 1 0 0 1-2 0v-4H7a1 1 0 0 1 0-2h4V7a1 1 0 0 1 2 0v4z" />
+  <path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm1 9h4a1 1 0 0 1 0 2h-4v4a1 1 0 0 1-2 0v-4H7a1 1 0 0 1 0-2h4V7a1 1 0 0 1 2 0v4z" />
 ));
 
 export const CheckIcon: Icon = createSpotifyIcon(() => (

@@ -31,6 +31,8 @@ import {
 } from "../../player/playerStore";
 import { TrackArtwork } from "./TrackArtwork";
 import { SpotifyScannableModal } from "./player/SpotifyScannableModal";
+import { buildOpenTuneTrackWebUrl } from "../../datasource/youtube/links";
+import { isGuestRestricted, promptAccountSignIn } from "../../lib/guestMode";
 import { cn } from "@/lib/utils";
 import { Loader } from "@/components/motion/loader";
 
@@ -328,14 +330,17 @@ export function TrackContextMenuProvider({
     setMenuPosition(null);
     showPersistentToast("Creating share link...");
     try {
-      const shareUrl = await SpotifyService.getSharableLink({
-        type: "track",
-        title: selectedTrack.title,
-        artist: selectedTrack.artist,
-        id: selectedTrack.id,
-      });
+      const shareUrl =
+        selectedTrack.source === "youtube" && selectedTrack.id
+          ? buildOpenTuneTrackWebUrl(selectedTrack.id)
+          : await SpotifyService.getSharableLink({
+              type: "track",
+              title: selectedTrack.title,
+              artist: selectedTrack.artist,
+              id: selectedTrack.id,
+            });
       await navigator.clipboard.writeText(shareUrl);
-      showToast(shareUrl.includes("spotify.com") ? "Spotify track link copied" : "Track link copied");
+      showToast("Track link copied");
     } catch {
       showToast("Unable to copy the link.", 4000);
     }
@@ -343,6 +348,10 @@ export function TrackContextMenuProvider({
 
   /** Opens the picker straight away, for callers with no context menu in between. */
   const openPlaylistPicker = (selectedTrack: Track, batch?: Track[]) => {
+    if (isGuestRestricted()) {
+      promptAccountSignIn();
+      return;
+    }
     if (addingPlaylistId) return;
     setTrack(selectedTrack);
     setBatchTracks(batch && batch.length > 1 ? batch : null);
@@ -504,6 +513,11 @@ export function TrackContextMenuProvider({
 
   const rateTrack = async (selectedTrack: Track, rating: TrackRating) => {
     if (selectedTrack.source === "local") return;
+    if (isGuestRestricted()) {
+      promptAccountSignIn();
+      showToast("Sign in to like tracks");
+      return;
+    }
     if (libraryState.status === "signed-out" || !libraryState.library) {
       showToast("Sign in to like");
       return;

@@ -59,7 +59,6 @@ pub mod implementation {
             }
 
             let _ = window.set_fullscreen(true);
-            let _ = window.set_always_on_top(true);
             let _ = window.set_focus();
 
             unsafe {
@@ -78,7 +77,6 @@ pub mod implementation {
         } else {
             let was_max = WAS_MAXIMIZED.swap(false, Ordering::SeqCst);
 
-            let _ = window.set_always_on_top(false);
             let _ = window.set_fullscreen(false);
 
             if was_max {

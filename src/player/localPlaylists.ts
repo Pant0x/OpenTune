@@ -622,40 +622,58 @@ export function reorderLocalPlaylistTracks(
 }
 
 export async function getLocalPlaylistTrackPage(playlist: Playlist): Promise<TrackPage> {
-  const explicitStoredTracks = readLocalPlaylistTracks()[playlist.id] ?? [];
-  if (explicitStoredTracks.length > 0) {
-    return { tracks: explicitStoredTracks, hasMore: false };
-  }
+  const customTracksArtwork = typeof window !== "undefined"
+    ? localStorage.getItem(`opentune:playlist-tracks-artwork:${playlist.id}`) || undefined
+    : undefined;
 
+  const explicitStoredTracks = readLocalPlaylistTracks()[playlist.id] ?? [];
   const stored = getLocalPlaylist(playlist.id);
   const paths = playlist.localPaths ?? stored?.paths ?? [];
-  if (!paths.length) return { tracks: [], hasMore: false };
-  const files = await invoke<LocalAudioFile[]>("local_audio_scan", { paths });
-  // Songs the user removed. The folder they live in is still assigned, so the scan keeps
-  // returning them and this is the only thing that keeps them out.
-  const excluded = new Set(stored?.excludedPaths ?? []);
-  const scannedTracks: Track[] = files
-    .filter((file) => !excluded.has(file.path))
-    .map((file): Track => ({
-      id: localTrackId(file.path),
-      source: "local",
-      title: file.title,
-      // The literal string "Local files" used to sit here for every track, tags or not.
-      artist: file.artist ?? "Unknown artist",
-      album: file.album,
-      durationSec: file.durationSec,
-      artworkUrl: file.hasArtwork ? `${LOCAL_ARTWORK_PREFIX}${file.path}` : undefined,
-      playlistItemId: file.path,
-      localPath: file.path,
-    }));
+  let scannedTracks: Track[] = [];
+  if (paths.length > 0) {
+    const files = await invoke<LocalAudioFile[]>("local_audio_scan", { paths });
+    const excluded = new Set(stored?.excludedPaths ?? []);
+    scannedTracks = files
+      .filter((file) => !excluded.has(file.path))
+      .map((file): Track => ({
+        id: localTrackId(file.path),
+        source: "local",
+        title: file.title,
+        artist: file.artist ?? "Unknown artist",
+        album: file.album,
+        durationSec: file.durationSec,
+        artworkUrl: customTracksArtwork || (file.hasArtwork ? `${LOCAL_ARTWORK_PREFIX}${file.path}` : undefined),
+        playlistItemId: file.path,
+        localPath: file.path,
+      }));
+  }
+
+  const combinedTracks: Track[] = [];
+  const seen = new Set<string>();
+  for (const t of scannedTracks) {
+    const k = t.localPath ?? t.id;
+    if (!seen.has(k)) {
+      seen.add(k);
+      combinedTracks.push(t);
+    }
+  }
+  for (const t of explicitStoredTracks) {
+    const k = t.localPath ?? t.id;
+    if (!seen.has(k)) {
+      seen.add(k);
+      combinedTracks.push(customTracksArtwork ? { ...t, artworkUrl: customTracksArtwork } : t);
+    }
+  }
+
+  if (combinedTracks.length === 0) return { tracks: [], hasMore: false };
 
   // Apply saved track order if it exists
   const order = readTrackOrder();
   const savedOrder = order[playlist.id];
   if (savedOrder && savedOrder.length > 0) {
-    const trackByPath = new Map(scannedTracks.map((track) => [track.localPath ?? track.id, track]));
+    const trackByPath = new Map(combinedTracks.map((track) => [track.localPath ?? track.id, track]));
     const orderedTracks: Track[] = [];
-    const remainingPaths = new Set(scannedTracks.map((track) => track.localPath ?? track.id));
+    const remainingPaths = new Set(combinedTracks.map((track) => track.localPath ?? track.id));
 
     for (const path of savedOrder) {
       const track = trackByPath.get(path);
@@ -665,8 +683,7 @@ export async function getLocalPlaylistTrackPage(playlist: Playlist): Promise<Tra
       }
     }
 
-    // Append any tracks that are in the scanned results but not in the saved order
-    for (const track of scannedTracks) {
+    for (const track of combinedTracks) {
       const key = track.localPath ?? track.id;
       if (remainingPaths.has(key)) {
         orderedTracks.push(track);
@@ -679,8 +696,8 @@ export async function getLocalPlaylistTrackPage(playlist: Playlist): Promise<Tra
   // Save the initial scan order so reordering works from a known baseline
   writeTrackOrder({
     ...order,
-    [playlist.id]: scannedTracks.map((track) => track.localPath ?? track.id),
+    [playlist.id]: combinedTracks.map((track) => track.localPath ?? track.id),
   });
 
-  return { tracks: scannedTracks, hasMore: false };
+  return { tracks: combinedTracks, hasMore: false };
 }

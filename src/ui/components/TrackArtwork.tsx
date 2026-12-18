@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { cn } from "@/lib/utils";
 import { AlbumIcon, MusicNoteIcon, PlaylistIcon, UserIcon } from "@/ui/icons";
-import { getArtworkSizeBucket, getArtworkUrlCandidates } from "../../datasource/youtube/artwork";
+import { getArtworkSizeBucket, getArtworkUrlCandidates, isVideoThumbnailUrl } from "../../datasource/youtube/artwork";
 import {
   forgetResolvedArtworkUrl,
   getResolvedArtworkUrl,
@@ -187,7 +187,8 @@ export function TrackArtwork({
      * Fetches the head of the ladder, which is the sized variant when one was requested: the
      * proxy path should not be the one place that quietly downloads the full-size original.
      */
-    const proxyUrl = getArtworkUrlCandidates(artworkUrl, effectiveSize)[0] ?? artworkUrl;
+    const proxyCandidates = getArtworkUrlCandidates(artworkUrl, effectiveSize);
+    const orderedProxyUrls = proxyCandidates.length > 0 ? proxyCandidates.slice(0, 4) : [artworkUrl];
     void resolveArtworkThroughProxy(cacheKey, async () => {
       // Embedded cover: read it out of the file's tags. Same cache, same object-URL budget,
       // same request sharing — only where the bytes come from differs.
@@ -204,13 +205,35 @@ export function TrackArtwork({
         return new Blob([bytes], { type: artwork.mimeType });
       }
 
-      const response = await tauriFetch(proxyUrl, {
-        headers: {
-          Accept: "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
-        },
-      });
-      if (!response.ok) throw new Error(`Artwork request failed with HTTP ${response.status}.`);
-      return response.blob();
+      let lastError: Error | null = null;
+      for (const candidateUrl of orderedProxyUrls) {
+        try {
+          const response = await tauriFetch(candidateUrl, {
+            headers: {
+              Accept: "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+            },
+          });
+          if (!response.ok) {
+            lastError = new Error(`Artwork request failed with HTTP ${response.status}.`);
+            continue;
+          }
+          const blob = await response.blob();
+          // Skip YouTube's tiny 120x90 grey `[...]` missing-thumbnail stub if higher candidates exist
+          if (
+            isVideoThumbnailUrl(candidateUrl)
+            && !candidateUrl.includes("/default.")
+            && blob.size > 0
+            && blob.size < 1400
+          ) {
+            lastError = new Error("YouTube returned a placeholder thumbnail stub.");
+            continue;
+          }
+          return blob;
+        } catch (err) {
+          lastError = err instanceof Error ? err : new Error(String(err));
+        }
+      }
+      throw lastError ?? new Error("Artwork proxy request failed.");
     }).then((objectUrl) => {
       if (active) setProxiedArtworkUrl(objectUrl);
     });
@@ -255,6 +278,7 @@ export function TrackArtwork({
           style={{ width: "100%", height: "100%" }}
           className={cn(
             "absolute inset-0 object-cover transition-opacity duration-200",
+            isVideoThumbnailUrl(currentArtworkUrl) && !currentArtworkUrl.includes("sqp=") && "scale-[1.35]",
             isArtworkLoaded ? "opacity-100" : "opacity-0",
           )}
           src={currentArtworkUrl}
@@ -279,13 +303,36 @@ export function TrackArtwork({
           referrerPolicy="no-referrer"
           ref={(img) => {
             if (img?.complete && img.naturalWidth > 0 && currentArtworkUrl && loadedArtworkUrl !== currentArtworkUrl) {
+              if (
+                isVideoThumbnailUrl(currentArtworkUrl)
+                && !currentArtworkUrl.includes("/default.")
+                && img.naturalWidth <= 120
+                && img.naturalHeight <= 90
+                && artworkIndex + 1 < artworkCandidates.length
+              ) {
+                setArtworkIndex((index) => index + 1);
+                return;
+              }
               setLoadedArtworkUrl(currentArtworkUrl);
               if (cacheKey && baseArtworkUrl && !baseArtworkUrl.startsWith("blob:")) {
                 rememberResolvedArtworkUrl(cacheKey, baseArtworkUrl);
               }
             }
           }}
-          onLoad={() => {
+          onLoad={(e) => {
+            const img = e.currentTarget;
+            if (
+              currentArtworkUrl
+              && isVideoThumbnailUrl(currentArtworkUrl)
+              && !currentArtworkUrl.includes("/default.")
+              && img.naturalWidth <= 120
+              && img.naturalHeight <= 90
+              && artworkIndex + 1 < artworkCandidates.length
+            ) {
+              setLoadedArtworkUrl(null);
+              setArtworkIndex((index) => index + 1);
+              return;
+            }
             setLoadedArtworkUrl(currentArtworkUrl);
             /*
              * Record the candidate that actually rendered, keyed by source URL and size. The

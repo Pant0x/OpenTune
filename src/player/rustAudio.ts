@@ -32,6 +32,7 @@ let durationSec = 0;
 let positionTrackId: string | null = null;
 let lastPositionTime = 0;
 let isAudioPlaying = false;
+let playbackSpeedScale = 1;
 let endedListener: (() => void) | null = null;
 let unlisten: Promise<UnlistenFn[]> | null = null;
 
@@ -139,8 +140,43 @@ export function setVolume(volume: number, muted: boolean): Promise<void> {
   return invoke("native_audio_set_volume", { volume, muted });
 }
 
+function updatePlaybackSpeedScale(nextSpeed: number): void {
+  const safeSpeed = Math.min(4, Math.max(0.25, Number.isFinite(nextSpeed) ? nextSpeed : 1));
+  if (isAudioPlaying && lastPositionTime > 0) {
+    positionSec = getCurrentTime();
+    lastPositionTime = performance.now();
+  }
+  playbackSpeedScale = safeSpeed;
+}
+
+export function getPlaybackSpeedScale(): number {
+  return playbackSpeedScale;
+}
+
 export function setRate(rate: number): Promise<void> {
+  updatePlaybackSpeedScale(rate);
   return invoke("native_audio_set_rate", { rate });
+}
+
+export interface RustAudioEffectsPayload {
+  isEqEnabled: boolean;
+  eqGains: number[];
+  isReverbEnabled: boolean;
+  reverbLevel: number;
+  pitchShiftRatio: number;
+  sinkSpeed: number;
+}
+
+export function setEffects(payload: RustAudioEffectsPayload): Promise<void> {
+  updatePlaybackSpeedScale(payload.sinkSpeed);
+  return invoke("native_audio_set_effects", {
+    isEqEnabled: payload.isEqEnabled,
+    eqGains: payload.eqGains,
+    isReverbEnabled: payload.isReverbEnabled,
+    reverbLevel: payload.reverbLevel,
+    pitchShiftRatio: payload.pitchShiftRatio,
+    sinkSpeed: payload.sinkSpeed,
+  });
 }
 
 export type OutputDevice = { id: string; name: string; isDefault: boolean };
@@ -194,8 +230,8 @@ export function releaseMediaServer(): Promise<number> {
 
 export function getCurrentTime(): number {
   if (isAudioPlaying && lastPositionTime > 0) {
-    const elapsedSec = (performance.now() - lastPositionTime) / 1000;
-    const extrapolated = positionSec + Math.min(0.35, elapsedSec);
+    const elapsedSec = ((performance.now() - lastPositionTime) / 1000) * playbackSpeedScale;
+    const extrapolated = positionSec + Math.min(0.35 * Math.max(1, playbackSpeedScale), elapsedSec);
     return durationSec > 0 ? Math.min(durationSec, extrapolated) : extrapolated;
   }
   return positionSec;

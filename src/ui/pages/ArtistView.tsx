@@ -58,6 +58,10 @@ import {
 } from "../../services/SpotifyService";
 import { mergeArtistReleases } from "./mergedReleases";
 import { logInternalError } from "../../internal/logging";
+import {
+  buildOpenTuneArtistWebUrl,
+  buildOpenTuneTrackWebUrl,
+} from "../../datasource/youtube/links";
 
 type ReleaseFilter = "all" | "album" | "singles_eps";
 
@@ -263,9 +267,12 @@ export function ArtistView({
     if (!artist) return;
     let active = true;
 
+    const spotifyLookupKey = artist.id.startsWith("spotify:")
+      ? `spotify:artist:${artist.id.replace(/^spotify:(?:artist:)?/, "")}`
+      : artist.name;
     const remembered = artistPageMemory.get(artist.id) ?? null;
-    const rememberedOverview = artistOverviewMemory.get(artist.name.toLowerCase()) ?? null;
-    const rememberedReleases = artistDiscographyMemory.get(artist.name.toLowerCase()) ?? [];
+    const rememberedOverview = artistOverviewMemory.get(spotifyLookupKey.toLowerCase()) ?? null;
+    const rememberedReleases = artistDiscographyMemory.get(spotifyLookupKey.toLowerCase()) ?? [];
     setPage(remembered);
     setSpotifyOverview(rememberedOverview);
     setSpotifyReleases(rememberedReleases);
@@ -304,27 +311,27 @@ export function ArtistView({
         if (active) setIsLoading(false);
       });
 
-    // Only fetch Spotify Overview & Discography for official music artists (not creator channels)
-    const isChannel = Boolean(artist.isCreator);
+    // Only fetch Spotify Overview & Discography for official music artists (skip YouTube creator channels and SoundCloud user uploaders)
+    const isChannelOrSoundCloud = Boolean(artist.isCreator || /^sc_user_/i.test(artist.id));
     let searchTimer: number | null = null;
-    if (!isChannel) {
+    if (!isChannelOrSoundCloud) {
       const artistName = artist.name;
-      void SpotifyService.getArtistOverview(artistName)
+      void SpotifyService.getArtistOverview(spotifyLookupKey)
         .then((overview) => {
           if (active && overview) {
             setSpotifyOverview(overview);
-            artistOverviewMemory.set(artistName.toLowerCase(), overview);
+            artistOverviewMemory.set(spotifyLookupKey.toLowerCase(), overview);
           }
         })
         .catch((err) => {
           logInternalError("Spotify overview fetch failed", err);
         });
 
-      void SpotifyService.getArtistDiscography(artistName)
+      void SpotifyService.getArtistDiscography(spotifyLookupKey)
         .then((releases) => {
           if (active && releases.length > 0) {
             setSpotifyReleases(releases);
-            artistDiscographyMemory.set(artistName.toLowerCase(), releases);
+            artistDiscographyMemory.set(spotifyLookupKey.toLowerCase(), releases);
           }
         })
         .catch((err) => {
@@ -377,11 +384,12 @@ export function ArtistView({
   }, [page?.fansAlsoLike]);
 
   const displayedArtist = page?.artist ?? artist;
-  const isCreatorChannel = Boolean(displayedArtist?.isCreator || page?.isCreator);
+  const isSoundCloudProfile = /^sc_user_/i.test(displayedArtist?.id || artist?.id || "");
+  const isCreatorChannel = Boolean(!isSoundCloudProfile && (displayedArtist?.isCreator || page?.isCreator));
 
   // Consistent Spotify-first picture with YouTube fallback
   const artistAvatar =
-    (!isCreatorChannel ? spotifyOverview?.avatarUrl : undefined) ||
+    (!isCreatorChannel && !isSoundCloudProfile ? spotifyOverview?.avatarUrl : undefined) ||
     (displayedArtist?.id ? fansSpotifyAvatars[displayedArtist.id] : undefined) ||
     displayedArtist?.artworkUrl;
   /*
@@ -389,10 +397,9 @@ export function ArtistView({
    * header, else nothing at all — a square photo stretched across the hero is not a banner,
    * so with neither source the hero stays plain background.
    */
-  const heroBanner = (!isCreatorChannel ? spotifyOverview?.headerUrl : undefined) || displayedArtist?.bannerUrl;
-  const heroBackgroundUrl = heroBanner || displayedArtist?.artworkUrl || artistAvatar;
+  const heroBanner = (!isCreatorChannel && !isSoundCloudProfile ? spotifyOverview?.headerUrl : undefined) || displayedArtist?.bannerUrl;
   const aboutCardImage =
-    (!isCreatorChannel ? (spotifyOverview?.galleryUrls?.[0] || spotifyOverview?.avatarUrl) : undefined) ||
+    (!isCreatorChannel && !isSoundCloudProfile ? (spotifyOverview?.galleryUrls?.[0] || spotifyOverview?.avatarUrl) : undefined) ||
     displayedArtist?.bannerUrl ||
     displayedArtist?.artworkUrl ||
     artistAvatar;
@@ -427,24 +434,36 @@ export function ArtistView({
 
   const copyArtistShareLink = async () => {
     if (!displayedArtist) return;
-    let shareUrl = spotifyOverview?.spotifyId
-      ? getSpotifyShareUrl("artist", spotifyOverview.spotifyId)
-      : null;
+    let shareUrl = displayedArtist.id && !displayedArtist.id.startsWith("spotify:")
+      ? buildOpenTuneArtistWebUrl(displayedArtist.id)
+      : spotifyOverview?.spotifyId
+        ? getSpotifyShareUrl("artist", spotifyOverview.spotifyId)
+        : null;
     if (!shareUrl) {
       shareUrl = await SpotifyService.searchArtistUrl(displayedArtist.name).catch(() => null);
     }
     if (!shareUrl) {
-      shareUrl = `https://music.youtube.com/channel/${displayedArtist.id}`;
+      shareUrl = buildOpenTuneArtistWebUrl(displayedArtist.id);
     }
     try {
       await navigator.clipboard.writeText(shareUrl);
-      showToast("Artist link copied to clipboard");
+      showToast("OpenTune artist link copied");
     } catch {
       showToast("Unable to copy link.");
     }
   };
 
   const copySongShareLink = async (item: PopularSongItem) => {
+    if (item.rawTrack?.id) {
+      try {
+        await navigator.clipboard.writeText(buildOpenTuneTrackWebUrl(item.rawTrack.id));
+        showToast("OpenTune song link copied");
+        return;
+      } catch {
+        showToast("Unable to copy link.");
+        return;
+      }
+    }
     let trackId = item.spotifyTrackId;
     if (!trackId && item.id.startsWith("spotify:")) {
       trackId = item.id.replace("spotify:", "");
@@ -531,10 +550,6 @@ export function ArtistView({
   }, [filteredReleases, showAllReleases]);
 
   const subCount = displayedArtist?.subscriberCount || page?.artist.subscriberCount;
-  const compactSubCount = useMemo(() => {
-    if (!subCount) return undefined;
-    return formatCompactNumber(subCount);
-  }, [subCount]);
   const formattedSubCount = useMemo(() => {
     if (!subCount) return undefined;
     const compact = formatCompactNumber(subCount);
@@ -676,10 +691,24 @@ export function ArtistView({
   }, [page?.appearsOn, extraAppearsOn]);
 
   const isCreator = Boolean(
-    displayedArtist?.isCreator ||
-    page?.isCreator ||
-    (!spotifyOverview && !page?.releases?.length && (page?.allSongs?.length || page?.popularSongs?.length))
+    !isSoundCloudProfile && (
+      displayedArtist?.isCreator ||
+      page?.isCreator ||
+      (!spotifyOverview && !page?.releases?.length && (page?.allSongs?.length || page?.popularSongs?.length))
+    )
   );
+
+  const hasSpotifyAudience = !isSoundCloudProfile && !isCreator && Boolean(spotifyOverview?.monthlyListeners);
+  const isVerifiedArtist = isSoundCloudProfile
+    ? Boolean(displayedArtist?.verified)
+    : !isCreator && Boolean(spotifyOverview?.verified || (spotifyOverview?.monthlyListeners ?? 0) >= 50_000);
+  const heroFollowersText =
+    typeof displayedArtist?.followersCount === "number"
+      ? `${Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(displayedArtist.followersCount)} followers`
+      : formattedSubCount;
+  const heroBio =
+    (!isCreator && !isSoundCloudProfile ? spotifyOverview?.cleanBio : undefined) ||
+    displayedArtist?.bio;
 
   // Popular song items based on authentic YouTube Music tracks, enriched with Spotify plays
   const popularItems: PopularSongItem[] = useMemo(() => {
@@ -868,224 +897,248 @@ export function ArtistView({
   };
 
   return (
-    <div className="relative flex flex-col gap-10 pb-20 w-full max-w-full overflow-x-hidden">
-      {/* Ambient Gaussian Glow Background */}
-      <div className="pointer-events-none absolute -top-12 -left-8 -right-8 h-[550px] overflow-hidden -z-10 opacity-35 blur-[60px] saturate-150">
-        <img
-          src={heroBackgroundUrl}
-          alt=""
-          className="w-full h-full object-cover scale-110"
-        />
-      </div>
-
-      {/* Modern Panoramic Hero Header */}
-      <div className="relative isolate -mx-6 md:-mx-8 -mt-6 md:-mt-8 min-h-[340px] sm:min-h-[380px] md:min-h-[420px] flex flex-col justify-end overflow-hidden p-6 md:p-10">
-        {/* Hero Background — real banner, or gradients over dark background */}
-        <div className="absolute inset-0 z-0 overflow-hidden bg-zinc-950">
-          {heroBanner ? (
+    <div className="relative flex flex-col gap-10 pb-20 w-full max-w-full">
+      {/* 1:1 Liner Panoramic Hero Header flush with the single rounded container */}
+      <section className="relative isolate -mx-6 -mt-5 min-h-[340px] flex flex-col justify-end overflow-hidden px-6 pb-6 pt-12">
+        {/* Seamless Liner-style vertical mask & radial vignette into #0a0a0a */}
+        <div
+          className="pointer-events-none absolute inset-0 z-0 overflow-hidden bg-[#141414]"
+          style={{
+            maskImage: "linear-gradient(to bottom, black 0%, black 42%, transparent 100%)",
+            WebkitMaskImage: "linear-gradient(to bottom, black 0%, black 42%, transparent 100%)",
+          }}
+        >
+          {(heroBanner || artistAvatar) ? (
             <img
-              src={heroBanner}
+              src={heroBanner || artistAvatar}
               alt=""
               referrerPolicy="no-referrer"
-              className="w-full h-full object-cover object-[center_25%] opacity-90 transition-transform duration-700"
+              className={cn(
+                "h-full w-full object-cover object-center transition-transform duration-700",
+                isSoundCloudProfile && !spotifyOverview?.headerUrl
+                  ? "opacity-55 blur-xl scale-110"
+                  : "opacity-90",
+              )}
             />
           ) : null}
-          <div className="absolute inset-0 bg-gradient-to-t from-background via-background/60 to-transparent" />
-          <div className="absolute inset-0 bg-gradient-to-b from-black/45 via-transparent to-background/80" />
+          <div
+            className="absolute inset-0"
+            style={{
+              background:
+                "radial-gradient(ellipse 75% 85% at 18% 82%, rgba(10,10,10,0.68) 0%, rgba(10,10,10,0.28) 52%, transparent 82%), linear-gradient(to top, #0a0a0a 0%, rgba(10,10,10,0.68) 44%, rgba(10,10,10,0.2) 76%, transparent 100%)",
+            }}
+          />
         </div>
 
-        {/* Hero Content */}
-        <div className="relative z-10 flex flex-row items-center sm:items-end gap-5 sm:gap-7 max-w-5xl">
-          {artistAvatar ? (
+        {/* Hero Left Content: Name + Verified Badge + Audience/Followers + Bio + Action Bar */}
+        <div className="relative z-10 flex flex-col gap-3 max-w-2xl">
+          <div className="flex flex-col gap-1.5 min-w-0">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="text-[44px] sm:text-[52px] font-bold tracking-tight text-white select-text leading-[1.06] break-words">
+                {displayedArtist.name}
+              </h1>
+              {isVerifiedArtist && (
+                <span
+                  title="Verified Artist"
+                  aria-label="Verified Artist"
+                  className="inline-flex shrink-0 items-center justify-center translate-y-0.5"
+                >
+                  <svg
+                    viewBox="0 0 24 24"
+                    className="size-7 text-[#1d9bf0]"
+                    aria-hidden="true"
+                  >
+                    <path
+                      fill="currentColor"
+                      d="M22.25 12c0-1.43-.88-2.67-2.19-3.34.46-1.39.2-2.9-.81-3.91s-2.52-1.27-3.91-.81c-.66-1.31-1.91-2.19-3.34-2.19s-2.67.88-3.33 2.19c-1.4-.46-2.91-.2-3.92.81s-1.26 2.52-.8 3.91c-1.31.67-2.2 1.91-2.2 3.34s.89 2.67 2.2 3.34c-.46 1.39-.21 2.9.8 3.91s2.52 1.26 3.91.81c.67 1.31 1.91 2.19 3.34 2.19s2.68-.88 3.34-2.19c1.39.45 2.9.2 3.91-.81s1.27-2.52.81-3.91c1.31-.67 2.19-1.91 2.19-3.34zm-11.71 4.2L6.8 12.46l1.41-1.42 2.26 2.26 4.8-5.23 1.47 1.36-6.2 6.77z"
+                    />
+                  </svg>
+                </span>
+              )}
+            </div>
+
+            {/* Monthly audience (verified artists) OR followers (SoundCloud uploaders / creators) */}
+            <div className="flex flex-wrap items-center gap-2 text-sm sm:text-[15px] font-medium text-white/80">
+              {hasSpotifyAudience && spotifyOverview ? (
+                <span title={`${spotifyOverview.monthlyListeners.toLocaleString()} monthly listeners`}>
+                  {formatCompactNumber(spotifyOverview.monthlyListeners) ?? spotifyOverview.monthlyListeners.toLocaleString()} monthly audience
+                </span>
+              ) : heroFollowersText ? (
+                <span>{heroFollowersText}</span>
+              ) : null}
+            </div>
+
+            {/* Bio Excerpt + Show all */}
+            {heroBio && (
+              <div className="mt-1 flex flex-col items-start gap-1 max-w-xl">
+                <p className="line-clamp-2 text-[13px] leading-relaxed text-white/65">
+                  {heroBio}
+                </p>
+                {heroBio.length > 120 && (
+                  <button
+                    type="button"
+                    onClick={() => setIsAboutModalOpen(true)}
+                    className="text-xs font-medium text-white/75 hover:text-white transition-colors cursor-pointer"
+                  >
+                    Show all
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Action Controls Row Inside Hero (matching Liner) */}
+          <div className="flex flex-wrap items-center gap-2.5 pt-2">
+            {/* Pill Play Button */}
             <button
               type="button"
-              onClick={() => setIsLightboxOpen(true)}
-              className="group relative size-24 sm:size-36 md:size-44 shrink-0 rounded-full overflow-hidden shadow-2xl ring-2 ring-white/20 transition-transform duration-300 hover:scale-105 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-              title="Click to view artist photo"
+              onClick={togglePlayCollection}
+              disabled={isLoading || Boolean(error) || !page?.allSongs.length}
+              className="inline-flex h-10 items-center justify-center gap-2 rounded-full bg-primary px-6 text-sm font-semibold text-primary-foreground shadow-md transition-all duration-200 hover:scale-[1.03] active:scale-95 disabled:opacity-50 cursor-pointer"
+              aria-label={isCurrentCollection && isPlaying ? "Pause" : "Play"}
             >
-              <TrackArtwork
-                className="size-full object-cover"
-                artworkUrl={artistAvatar}
-                iconSize={56}
-                size={800}
-                loading="eager"
-                variant="artist"
-              />
-            </button>
-          ) : null}
-
-          {/* Artist Name & Stats */}
-          <div className="flex flex-col gap-2 min-w-0 flex-1 pb-1">
-            <h1 className="text-4xl sm:text-5xl md:text-6xl lg:text-7xl font-black tracking-tight text-white drop-shadow-2xl select-text leading-tight pb-1 break-words">
-              {displayedArtist.name}
-            </h1>
-
-            {/* Monthly Listeners / Subscribers */}
-            <div className="flex items-center gap-2 text-sm sm:text-base font-medium text-white/90 drop-shadow-md">
-              {!isCreator && spotifyOverview?.monthlyListeners ? (
-                <span>
-                  {spotifyOverview.monthlyListeners.toLocaleString()} monthly listeners
-                </span>
-              ) : formattedSubCount ? (
-                <span>{formattedSubCount}</span>
-              ) : null}
-              {!isCreator && spotifyOverview?.monthlyListeners && formattedSubCount && (
+              {isCurrentCollection && isPlaying ? (
                 <>
-                  <span className="opacity-60">•</span>
-                  <span className="opacity-80 font-normal">{formattedSubCount}</span>
+                  <PauseIcon size={16} fill="currentColor" />
+                  <span>Pause</span>
                 </>
+              ) : (
+                <>
+                  <PlayIcon size={16} fill="currentColor" className="translate-x-px" />
+                  <span>Play</span>
+                </>
+              )}
+            </button>
+
+            {/* Shuffle Button */}
+            <button
+              type="button"
+              onClick={() => void playShuffled()}
+              disabled={isLoading || Boolean(error) || !page?.allSongs.length}
+              className="flex size-10 items-center justify-center rounded-xl bg-white/[0.08] text-white/85 hover:text-white hover:bg-white/[0.15] transition-colors cursor-pointer disabled:opacity-50"
+              aria-label="Shuffle play"
+              title="Shuffle"
+            >
+              <ShuffleIcon size={18} />
+            </button>
+
+            {/* Follow / Subscribe / Settings Button */}
+            {isOwnChannel ? (
+              <button
+                type="button"
+                onClick={() => onOpenSettings?.()}
+                className="inline-flex h-10 items-center gap-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] px-4 text-xs font-semibold text-white transition-colors cursor-pointer select-none"
+              >
+                <SettingsIcon size={15} />
+                <span>Settings</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void toggleArtistSubscription()}
+                disabled={isLoading || Boolean(error) || isSubscribing}
+                className={cn(
+                  "inline-flex h-10 items-center gap-2 rounded-xl px-4 text-xs font-semibold transition-colors cursor-pointer select-none",
+                  isSubscribed
+                    ? "bg-white/[0.16] text-white hover:bg-white/[0.22]"
+                    : "bg-white/[0.08] text-white/85 hover:bg-white/[0.15] hover:text-white",
+                )}
+              >
+                {isSubscribed ? <CheckIcon size={15} /> : <UserPlusIcon size={15} />}
+                <span>
+                  {isCreator
+                    ? isSubscribed ? "Subscribed" : "Subscribe"
+                    : isSubscribed ? "Following" : "Follow"}
+                </span>
+              </button>
+            )}
+
+            {/* Share button */}
+            <button
+              type="button"
+              onClick={() => void copyArtistShareLink()}
+              className="flex size-10 items-center justify-center rounded-xl bg-white/[0.08] text-white/85 hover:text-white hover:bg-white/[0.15] transition-colors cursor-pointer"
+              title="Share artist link"
+              aria-label="Share artist link"
+            >
+              <ShareIcon size={17} />
+            </button>
+
+            {/* 3-dots Dropdown Menu */}
+            <div className="relative" ref={headerMenuRef}>
+              <button
+                type="button"
+                onClick={() => setIsHeaderMenuOpen((prev) => !prev)}
+                className="flex size-10 items-center justify-center rounded-xl bg-white/[0.08] text-white/85 hover:text-white hover:bg-white/[0.15] transition-colors cursor-pointer"
+                aria-label="More artist options"
+              >
+                <MenuDotsIcon size={18} />
+              </button>
+
+              {isHeaderMenuOpen && (
+                <div className="absolute left-0 top-full mt-2 z-50 w-56 rounded-2xl bg-popover/95 border border-white/10 p-1.5 shadow-2xl backdrop-blur-md animate-in fade-in zoom-in-95 duration-150 text-popover-foreground">
+                  {isOwnChannel ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsHeaderMenuOpen(false);
+                        onOpenSettings?.();
+                      }}
+                      className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm font-medium hover:bg-muted transition-colors cursor-pointer"
+                    >
+                      <SettingsIcon size={16} />
+                      <span>Channel settings</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsHeaderMenuOpen(false);
+                        void toggleArtistSubscription();
+                      }}
+                      className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm font-medium hover:bg-muted transition-colors cursor-pointer"
+                    >
+                      {isSubscribed ? <CheckIcon size={16} className="text-emerald-500" /> : <UserPlusIcon size={16} />}
+                      <span>{isCreator ? (isSubscribed ? "Unsubscribe" : "Subscribe") : (isSubscribed ? "Unfollow" : "Follow")}</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsHeaderMenuOpen(false);
+                      toggleBlockArtist();
+                    }}
+                    className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm font-medium hover:bg-muted transition-colors cursor-pointer"
+                  >
+                    <CloseIcon size={16} className="text-red-500" />
+                    <span>{isBlockedArtist ? "Allow playing this artist" : "Don't play this artist"}</span>
+                  </button>
+
+                  <div className="my-1 h-px bg-white/10" />
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsHeaderMenuOpen(false);
+                      void copyArtistShareLink();
+                    }}
+                    className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm font-medium hover:bg-muted transition-colors cursor-pointer"
+                  >
+                    <ShareIcon size={16} />
+                    <span>Share artist link</span>
+                  </button>
+                </div>
               )}
             </div>
           </div>
         </div>
-      </div>
-
-      {/* Action Controls Bar Below Hero Banner */}
-      <div className="flex flex-wrap items-center gap-5 px-4 sm:px-6 py-2 -mt-3">
-        {/* Play/Pause Button */}
-        <button
-          type="button"
-          onClick={togglePlayCollection}
-          disabled={isLoading || Boolean(error) || !page?.allSongs.length}
-          className="flex size-14 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-md hover:shadow-lg transition-transform duration-200 hover:scale-105 active:scale-95 disabled:opacity-50 cursor-pointer"
-          aria-label={isCurrentCollection && isPlaying ? "Pause" : "Play"}
-        >
-          {isCurrentCollection && isPlaying ? (
-            <PauseIcon size={26} fill="currentColor" />
-          ) : (
-            <PlayIcon size={26} fill="currentColor" className="translate-x-0.5" />
-          )}
-        </button>
-
-        {/* Shuffle Button */}
-        <button
-          type="button"
-          onClick={() => void playShuffled()}
-          disabled={isLoading || Boolean(error) || !page?.allSongs.length}
-          className="flex size-10 items-center justify-center rounded-full text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors cursor-pointer"
-          aria-label="Shuffle play"
-        >
-          <ShuffleIcon size={22} />
-        </button>
-
-        {/* Follow / Subscribe / Settings Button */}
-        {isOwnChannel ? (
-          <button
-            type="button"
-            onClick={() => onOpenSettings?.()}
-            className="inline-flex items-center gap-2 rounded-full border border-border bg-card hover:bg-muted px-5 py-2 text-xs md:text-sm font-bold tracking-wider uppercase text-foreground shadow-sm backdrop-blur-md transition-all duration-200 cursor-pointer select-none active:scale-95"
-          >
-            <SettingsIcon size={16} />
-            <span>Settings</span>
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => void toggleArtistSubscription()}
-            disabled={isLoading || Boolean(error) || isSubscribing}
-            className={cn(
-              "inline-flex items-center gap-2 rounded-full px-5 py-2 text-xs md:text-sm font-bold tracking-wider uppercase transition-all duration-200 cursor-pointer select-none",
-              isSubscribed
-                ? "bg-foreground hover:bg-foreground/90 text-background shadow-md active:scale-95"
-                : "border border-border bg-card text-foreground hover:border-foreground/50 hover:bg-muted active:scale-95",
-            )}
-          >
-            <span>
-              {isCreator
-                ? isSubscribed
-                  ? "Subscribed"
-                  : compactSubCount ? `Subscribe ${compactSubCount}` : "Subscribe"
-                : isSubscribed
-                  ? compactSubCount ? `Following • ${compactSubCount}` : "Following"
-                  : compactSubCount ? `Follow • ${compactSubCount}` : "Follow"}
-            </span>
-          </button>
-        )}
-
-        {/* Share button */}
-        <button
-          type="button"
-          onClick={() => void copyArtistShareLink()}
-          className="flex items-center gap-2 rounded-full border border-border bg-card px-4 py-2 text-xs md:text-sm font-semibold text-foreground hover:border-foreground/50 hover:bg-muted transition-colors cursor-pointer"
-          title="Share artist link"
-        >
-          <ShareIcon size={15} />
-          <span>Share</span>
-        </button>
-
-        {/* 3-dots Dropdown Menu */}
-        <div className="relative" ref={headerMenuRef}>
-          <button
-            type="button"
-            onClick={() => setIsHeaderMenuOpen((prev) => !prev)}
-            className="flex size-10 items-center justify-center rounded-full border border-border text-muted-foreground hover:text-foreground hover:border-foreground/50 hover:bg-muted transition-colors cursor-pointer"
-            aria-label="More artist options"
-          >
-            <MenuDotsIcon size={20} />
-          </button>
-
-          {isHeaderMenuOpen && (
-            <div className="absolute left-0 top-full mt-2 z-50 w-56 rounded-xl bg-popover border border-border/50 p-1.5 shadow-2xl backdrop-blur-md animate-in fade-in zoom-in-95 duration-150 text-popover-foreground">
-              {isOwnChannel ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsHeaderMenuOpen(false);
-                    onOpenSettings?.();
-                  }}
-                  className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm font-medium hover:bg-muted transition-colors cursor-pointer"
-                >
-                  <SettingsIcon size={16} />
-                  <span>Channel settings</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsHeaderMenuOpen(false);
-                    void toggleArtistSubscription();
-                  }}
-                  className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm font-medium hover:bg-muted transition-colors cursor-pointer"
-                >
-                  {isSubscribed ? <CheckIcon size={16} className="text-emerald-500" /> : <UserPlusIcon size={16} />}
-                  <span>{isCreator ? (isSubscribed ? "Unsubscribe" : "Subscribe") : (isSubscribed ? "Unfollow" : "Follow")}</span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() => {
-                  setIsHeaderMenuOpen(false);
-                  toggleBlockArtist();
-                }}
-                className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm font-medium hover:bg-muted transition-colors cursor-pointer"
-              >
-                <CloseIcon size={16} className="text-red-500" />
-                <span>{isBlockedArtist ? "Allow playing this artist" : "Don't play this artist"}</span>
-              </button>
-
-              <div className="my-1 h-px bg-border/40" />
-
-              <button
-                type="button"
-                onClick={() => {
-                  setIsHeaderMenuOpen(false);
-                  void copyArtistShareLink();
-                }}
-                className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm font-medium hover:bg-muted transition-colors cursor-pointer"
-              >
-                <ShareIcon size={16} />
-                <span>Share artist link</span>
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
+      </section>
 
       {isLoading && (
         <div className="flex flex-col gap-8">
           <section className="flex flex-col gap-3">
-            <h2 className="text-xl font-bold tracking-tight text-foreground">Popular</h2>
+            <h2 className="text-[22px] font-bold tracking-tight text-foreground">Popular Songs</h2>
             <TrackListSkeleton count={5} label="Loading top songs" />
           </section>
           <section className="flex flex-col gap-3">
@@ -1097,52 +1150,6 @@ export function ArtistView({
 
       {!isLoading && !error && isCreator && (
         <div className="flex flex-col gap-10">
-          {/* Videos Section (16:9 Widescreen Cards) */}
-          {((page?.allSongs?.length ?? 0) > 0 || (page?.popularSongs?.length ?? 0) > 0) && (
-            <section className="flex flex-col gap-4">
-              <h2 className="text-xl font-bold tracking-tight text-foreground">Videos</h2>
-              <div className="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(17rem,1fr))]">
-                {(page?.allSongs && page.allSongs.length > 0 ? page.allSongs : (page?.popularSongs ?? [])).map((song) => {
-                  const isSongPlaying = isPlaying && currentTrackId === song.id;
-                  return (
-                    <div
-                      key={song.id}
-                      onClick={() => void playerController.playTrackById(song.id, page?.allSongs ?? [song])}
-                      className="group flex flex-col gap-2.5 cursor-pointer rounded-xl p-2 transition-colors hover:bg-white/[0.06]"
-                    >
-                      <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-card shadow-lg">
-                        <TrackArtwork
-                          className="size-full object-cover transition-transform duration-300 group-hover:scale-105"
-                          artworkUrl={song.artworkUrl}
-                          size={400}
-                          iconSize={48}
-                        />
-                        <div className="absolute inset-0 flex items-center justify-center bg-black/30 opacity-0 transition-opacity group-hover:opacity-100">
-                          <div className="flex size-12 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-xl">
-                            {isSongPlaying ? <PauseIcon size={20} fill="currentColor" /> : <PlayIcon size={20} fill="currentColor" className="ml-0.5" />}
-                          </div>
-                        </div>
-                        {song.duration && (
-                          <div className="absolute bottom-2 right-2 rounded bg-black/75 px-1.5 py-0.5 text-[11px] font-semibold text-white">
-                            {song.duration}
-                          </div>
-                        )}
-                      </div>
-                      <div className="flex flex-col min-w-0">
-                        <span className="font-semibold text-sm text-foreground group-hover:text-white line-clamp-2">
-                          {song.title}
-                        </span>
-                        <span className="text-xs text-muted-foreground truncate mt-0.5">
-                          {displayedArtist.name} {song.viewCountText ? `• ${song.viewCountText}` : ""}
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          )}
-
           {/* Playlists Section */}
           {page?.playlists && page.playlists.length > 0 && (
             <section className="flex flex-col gap-4">
@@ -1169,7 +1176,7 @@ export function ArtistView({
           {/* 1. Popular Tracks Table (Matches user image with Thumbnail, Title, Plays middle right, 3-dots, Duration) */}
           {popularItems.length > 0 && (
             <section className="flex flex-col gap-2">
-              <h2 className="text-xl font-bold tracking-tight text-foreground mb-1">Popular</h2>
+              <h2 className="text-[22px] font-bold tracking-tight text-foreground mb-1">Popular Songs</h2>
 
               <div className="flex flex-col">
                 {/* Table Header */}
@@ -1587,8 +1594,8 @@ export function ArtistView({
                     ) : null}
                   </div>
                   {!isCreator && spotifyOverview?.worldRank ? (
-                    <div className="flex size-16 sm:size-18 shrink-0 flex-col items-center justify-center rounded-full bg-[#0D72EC] text-white shadow-xl shadow-[#0D72EC]/40 select-none">
-                      <span className="text-xl sm:text-2xl font-black tracking-tight leading-none">#{spotifyOverview.worldRank}</span>
+                    <div className="flex size-16 sm:size-18 shrink-0 flex-col items-center justify-center rounded-full bg-[#0D72EC] text-white select-none">
+                      <span className="text-xl sm:text-2xl font-bold tracking-tight leading-none">#{spotifyOverview.worldRank}</span>
                       <span className="text-[10px] font-bold tracking-tight text-white/95 leading-tight mt-0.5">in the world</span>
                     </div>
                   ) : null}
@@ -1629,7 +1636,7 @@ export function ArtistView({
                       onClick={() => onOpenArtist?.(similarArtist)}
                       className="group flex flex-col items-center gap-3 cursor-pointer text-center"
                     >
-                      <div className="relative size-32 md:size-36 rounded-full overflow-hidden shadow-xl ring-1 ring-white/10 group-hover:scale-105 transition-transform duration-300">
+                      <div className="relative size-32 md:size-36 rounded-full overflow-hidden shadow-xl group-hover:scale-105 transition-transform duration-300">
                         <TrackArtwork
                           className="size-full rounded-full object-cover"
                           size={256}
@@ -1741,8 +1748,8 @@ export function ArtistView({
                   {/* World Rank */}
                   {spotifyOverview?.worldRank ? (
                     <div className="flex items-center gap-3.5 my-1">
-                      <div className="flex size-14 md:size-16 shrink-0 items-center justify-center rounded-full bg-[#0D72EC] text-white shadow-lg shadow-[#0D72EC]/40">
-                        <span className="text-xl md:text-2xl font-black tracking-tight">#{spotifyOverview.worldRank}</span>
+                      <div className="flex size-14 md:size-16 shrink-0 items-center justify-center rounded-full bg-[#0D72EC] text-white">
+                        <span className="text-xl md:text-2xl font-bold tracking-tight">#{spotifyOverview.worldRank}</span>
                       </div>
                       <div className="flex flex-col">
                         <span className="text-sm md:text-base font-bold text-foreground tracking-wide">in the world</span>

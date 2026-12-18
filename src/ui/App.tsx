@@ -1,9 +1,13 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { MotionConfig } from "motion/react";
+import { LayoutGroup, MotionConfig } from "motion/react";
 import { cn } from "@/lib/utils";
 import { invoke } from "@tauri-apps/api/core";
 import type { Album, Artist, Playlist, SearchResults, Track } from "../datasource/types";
-import { looksLikeYouTubeLink } from "../datasource/youtube/links";
+import {
+  looksLikeOpenTuneLink,
+  looksLikeYouTubeLink,
+  parseOpenTuneProfileLink,
+} from "../datasource/youtube/links";
 import { useDisableContextMenu } from "./hooks/useDisableContextMenu";
 import { useZoom } from "./hooks/useZoom";
 import { ZoomHudOverlay } from "./components/ZoomMeter";
@@ -32,9 +36,6 @@ const SearchResultsPage = lazy(() =>
 const LibraryPage = lazy(() =>
   import("./pages/LibraryPage").then((m) => ({ default: m.LibraryPage })),
 );
-const BrowsePage = lazy(() =>
-  import("./pages/BrowsePage").then((m) => ({ default: m.BrowsePage })),
-);
 const HistoryPage = lazy(() =>
   import("./pages/HistoryPage").then((m) => ({ default: m.HistoryPage })),
 );
@@ -54,6 +55,7 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { PlaylistContextMenuProvider } from "./components/PlaylistContextMenu";
 import { VolumeSyncBridge } from "./components/player/VolumeSyncBridge";
 import { AuthModal, OPEN_AUTH_MODAL_EVENT } from "./components/AuthModal";
+import { ProfilePopupModal, type ViewedUserProfile } from "./components/ProfilePopupModal";
 import { AlbumNavigationProvider, ArtistNavigationProvider, SongNavigationProvider } from "./components/ArtistLinks";
 import { TitleBar } from "./components/TitleBar";
 import { PlayerBar } from "./components/player/PlayerBar";
@@ -70,6 +72,7 @@ import {
   writeSidebarWidth,
 } from "./settings/sidebarMode";
 import { useNativeWindowControls } from "./settings/windowControls";
+import { readAutoplaySimilar } from "./settings/playbackPreferences";
 
 /** Wide enough for a 44px cover plus breathing room, matching the sidebar rail's feel. */
 const COLLAPSED_QUEUE_WIDTH = 62;
@@ -111,6 +114,8 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { parsePlaylistShareLink, registerSharedPlaylist } from "../player/playlistShare";
 import { importSpotifyPlaylist } from "../player/playlistTransfer";
 import { isTauriEnvironment } from "../lib/oauthService";
+import { useAuthProfile } from "../lib/authProfile";
+import { enterGuestMode, exitGuestMode, useGuestMode } from "../lib/guestMode";
 import { logInternalWarn } from "../internal/logging";
 import { setAutostartEnabled } from "./settings/autostart";
 import {
@@ -351,7 +356,6 @@ export default function App() {
                 const isMax = await win.isMaximized().catch(() => false);
                 wasMaximizedBeforeFullscreenRef.current = isMax;
                 await win.setFullscreen(true).catch(() => {});
-                await win.setAlwaysOnTop(true).catch(() => {});
               });
             await win.setFocus().catch(() => {});
             if (typeof window !== "undefined") {
@@ -363,7 +367,6 @@ export default function App() {
           if (isCurrentFs) {
             await invoke("app_set_fullscreen", { fullscreen: false })
               .catch(async () => {
-                await win.setAlwaysOnTop(false).catch(() => {});
                 await win.setFullscreen(false).catch(() => {});
                 if (wasMaximizedBeforeFullscreenRef.current) {
                   await win.maximize().catch(() => {});
@@ -390,6 +393,11 @@ export default function App() {
   const [forwardHistory, setForwardHistory] = useState<AppViewState[]>([]);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  const { profile: cloudProfile, updateUsername } = useAuthProfile();
+  const isGuestMode = useGuestMode();
+  const needsFullScreenAuth =
+    (!cloudProfile && !isGuestMode) ||
+    Boolean(cloudProfile?.needsUsernameOnboarding);
 
   useEffect(() => {
     const openAuthModal = () => setIsAuthModalOpen(true);
@@ -475,7 +483,7 @@ export default function App() {
             positionSec: 0,
             volume: 1,
             muted: false,
-            autoplayEnabled: true,
+            autoplayEnabled: readAutoplaySimilar(),
             playbackOrderMode: "in-order",
             shuffleEnabled: false,
             isPlaylistMode: false,
@@ -954,6 +962,13 @@ export default function App() {
   };
 
   const handleOpenLink = async (url: string): Promise<boolean> => {
+    const sharedProfile = parseOpenTuneProfileLink(url);
+    if (sharedProfile) {
+      setViewedProfile(sharedProfile);
+      setIsProfileModalOpen(true);
+      return true;
+    }
+
     try {
       const parsedShare = parsePlaylistShareLink(url);
       if (parsedShare) {
@@ -1051,7 +1066,13 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (!isTauriEnvironment()) return;
+    if (!isTauriEnvironment()) {
+      const params = new URLSearchParams(window.location.search);
+      if (params.has("v") || params.has("album") || params.has("artist") || params.has("list")) {
+        void handleOpenLink(window.location.href);
+      }
+      return;
+    }
 
     // 1. Cold launch initial deep link (e.g. app opened by clicking opentune:// link)
     void invoke<string | null>("get_initial_deep_link")
@@ -1081,8 +1102,8 @@ export default function App() {
 
     const trimmed = query.trim();
     if (
-      looksLikeYouTubeLink(trimmed)
-      || trimmed.startsWith("opentune://")
+      looksLikeOpenTuneLink(trimmed)
+      || looksLikeYouTubeLink(trimmed)
       || trimmed.includes("spotify.com/playlist/")
       || trimmed.startsWith("spotify:playlist:")
     ) {
@@ -1135,9 +1156,9 @@ export default function App() {
       });
   };
 
-  const handleOpenSettings = (autoCheckUpdates = false) => {
+  const handleOpenSettings = (autoCheckUpdates: unknown = false) => {
     playerUIStore.setLyricsOpen(false);
-    navigateToView({ view: "settings", autoCheckUpdates });
+    navigateToView({ view: "settings", autoCheckUpdates: autoCheckUpdates === true });
   };
 
   useEffect(() => {
@@ -1160,9 +1181,17 @@ export default function App() {
     };
   }, []);
 
+  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
+  const [viewedProfile, setViewedProfile] = useState<ViewedUserProfile | null>(null);
+
   const handleOpenProfile = () => {
     playerUIStore.setLyricsOpen(false);
-    navigateToView({ view: "profile", title: "Profile" });
+    if (!cloudProfile) {
+      setIsAuthModalOpen(true);
+      return;
+    }
+    setViewedProfile(null);
+    setIsProfileModalOpen(true);
   };
 
   const handleOpenHistory = () => {
@@ -1175,14 +1204,22 @@ export default function App() {
     navigateToView({ view: "library", title: "Library" });
   };
 
+  const [localFilesSection, setLocalFilesSection] = useState<"all" | "local" | "downloaded">("all");
+
   const handleOpenBrowse = (requestedTab: string = "explore") => {
     playerUIStore.setLyricsOpen(false);
-    navigateToView({ view: "browse", title: "Browse", browseTab: requestedTab });
+    if (requestedTab === "downloads") {
+      setLocalFilesSection("downloaded");
+      navigateToView({ view: "local-files", title: "On this device" });
+      return;
+    }
+    navigateToView({ view: "home", title: "Home" });
   };
 
   const handleOpenLocalFiles = () => {
     playerUIStore.setLyricsOpen(false);
-    navigateToView({ view: "local-files", title: "Local Files" });
+    setLocalFilesSection("all");
+    navigateToView({ view: "local-files", title: "On this device" });
   };
 
   const handleOpenReleases = () => {
@@ -1422,6 +1459,24 @@ export default function App() {
       if (textEntry) return;
 
       if (
+        (event.key === "f" || event.key === "F")
+        && !event.ctrlKey
+        && !event.metaKey
+        && !event.altKey
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        const currentUI = playerUIStore.getState();
+        if (currentUI.isLyricsFullscreen) {
+          playerUIStore.setLyricsFullscreen(false);
+        } else {
+          playerUIStore.setLyricsOpen(true);
+          playerUIStore.setLyricsFullscreen(true);
+        }
+        return;
+      }
+
+      if (
         eventMatchesShortcut(event, keyboardShortcuts.search)
         && currentView.view !== "settings"
       ) {
@@ -1536,6 +1591,7 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion={reduceMotion ? "always" : "user"}>
+    <LayoutGroup id="opentune-player-shell">
     <AlbumNavigationProvider onNavigate={handleNavigateAlbum}>
     <SongNavigationProvider onNavigate={(song) => handleNavigateSong(song)}>
     <ArtistNavigationProvider onNavigate={handleNavigateArtist}>
@@ -1577,6 +1633,8 @@ export default function App() {
         <Layout
           sidebarWidth={sidebarWidth}
           onSidebarWidthChange={handleSidebarWidthChange}
+          activeView={currentView.view}
+          onNavigateHome={handleNavigateHome}
           onNavigateAlbum={handleNavigateAlbum}
           onNavigatePlaylist={handleNavigatePlaylist}
           onNavigateArtist={handleNavigateArtist}
@@ -1587,6 +1645,7 @@ export default function App() {
           onNavigateDownloads={() => handleOpenBrowse("downloads")}
           onNavigateReleases={handleOpenReleases}
           onNavigateLocalFiles={handleOpenLocalFiles}
+          onOpenProfile={handleOpenProfile}
           onSearch={(q) => handleSearch(q)}
           showSearchBar={currentView.view !== "settings" && currentView.view !== "profile" && !playerUIState.isLyricsOpen}
           onOpenSearch={() => setIsSearchOpen(true)}
@@ -1609,6 +1668,19 @@ export default function App() {
                 <ListeningActivityPanel
                   onClose={() => playerUIStore.setListeningActivityOpen(false)}
                   onOpenSettings={handleOpenSettings}
+                  onOpenFriendProfile={(friend) => {
+                    setViewedProfile({
+                      id: friend.id,
+                      username: friend.username,
+                      handle:
+                        friend.handle ||
+                        friend.username.toLowerCase().replace(/[^a-z0-9_.-]/g, "") ||
+                        "friend",
+                      avatarUrl: friend.avatarUrl,
+                      discordHandle: friend.discordHandle,
+                    });
+                    setIsProfileModalOpen(true);
+                  }}
                   onPlayTrack={(track) => {
                     if (track.id) {
                       void playerController.playTrackById(track.id);
@@ -1616,7 +1688,11 @@ export default function App() {
                   }}
                 />
               ) : playerUIState.isQueueOpen ? (
-                <QueuePanel onClose={() => playerUIStore.setQueueOpen(false)} onOpenHistory={handleOpenHistory} />
+                <QueuePanel
+                  queueOnly={playerUIState.isLyricsFullscreen}
+                  onClose={() => playerUIStore.setQueueOpen(false)}
+                  onOpenHistory={handleOpenHistory}
+                />
               ) : undefined
             ) : undefined
           }
@@ -1763,17 +1839,28 @@ export default function App() {
                 onOpenAlbum={handleNavigateAlbum}
                 onOpenArtist={(artist) => handleNavigateArtist(artist)}
                 onOpenPlaylist={handleNavigatePlaylist}
+                onOpenHistory={handleOpenHistory}
+                onOpenLocalFiles={handleOpenLocalFiles}
               />
             )}
             {currentView.view === "browse" && (
-              <BrowsePage
-                key={currentView.browseTab ?? "explore"}
-                initialTab={(currentView.browseTab ?? "explore") as never}
+              <HomePage
+                tabId="1"
                 playerController={playerController}
                 libraryController={libraryController}
+                libraryState={libraryState}
+                searchController={searchController}
+                onSignIn={handleSignIn}
+                destinations={{
+                  onOpenLibrary: handleOpenLibrary,
+                  onOpenBrowse: () => handleOpenBrowse("home"),
+                  onOpenHistory: handleOpenHistory,
+                  onOpenDownloads: () => handleOpenBrowse("downloads"),
+                }}
                 onOpenAlbum={handleNavigateAlbum}
-                onOpenArtist={(artist) => handleNavigateArtist(artist)}
+                onOpenArtist={handleNavigateArtist}
                 onOpenPlaylist={handleNavigatePlaylist}
+                onOpenReleases={handleOpenReleases}
               />
             )}
             {currentView.view === "history" && (
@@ -1783,6 +1870,7 @@ export default function App() {
               <LocalFilesPage
                 playerController={playerController}
                 onNavigatePlaylist={handleNavigatePlaylist}
+                initialSection={localFilesSection}
               />
             )}
             {currentView.view === "settings" && (
@@ -1819,7 +1907,7 @@ export default function App() {
         different name than PlayerBar's own `group/playerbar` (used internally for its icon
         fade-in), so nesting them here doesn't make PlayerBar's hover styling fire early.
       */}
-      {!(playerUIState.isNowPlayingFullscreen || playerUIState.isLyricsFullscreen) && (
+      {!(playerUIState.isNowPlayingFullscreen || playerUIState.isLyricsFullscreen) ? (
         <div
           className={cn(
             "group/immersive-playerbar",
@@ -1838,7 +1926,19 @@ export default function App() {
             />
           </ErrorBoundary>
         </div>
-      )}
+      ) : playerUIState.isLyricsFullscreen ? (
+        <div className="group/immersive-playerbar fixed inset-x-0 bottom-0 z-50 px-3 pb-2.5 pt-8 opacity-0 translate-y-2 transition-all duration-200 hover:opacity-100 hover:translate-y-0">
+          <ErrorBoundary label="Playback controls">
+            <PlayerBar
+              onToggleLyrics={handleToggleLyrics}
+              onToggleQueue={handleToggleQueue}
+              isQueueOpen={playerUIState.isQueueOpen}
+              onConnectionRestored={handleConnectionRestored}
+              handlePlayerBarClick={handlePlayerBarClick}
+            />
+          </ErrorBoundary>
+        </div>
+      ) : null}
 {/* <SearchOverlay
         isOpen={isSearchOpen}
         activeTabId={activeTabId}
@@ -1879,9 +1979,18 @@ export default function App() {
       <Oneko />
       <MiniWindowSync isOpen={playerUIState.isWaveMiniPlayerOpen} />
       <AuthModal
-        isOpen={isAuthModalOpen}
+        isOpen={needsFullScreenAuth || isAuthModalOpen}
+        fullScreen={needsFullScreenAuth}
+        forceOAuthUsername={Boolean(cloudProfile?.needsUsernameOnboarding)}
+        oauthHandle={cloudProfile?.handle}
+        onSaveOAuthUsername={updateUsername}
+        onContinueAsGuest={() => {
+          enterGuestMode();
+          setIsAuthModalOpen(false);
+        }}
         onClose={() => setIsAuthModalOpen(false)}
         onAuthSuccess={() => {
+          exitGuestMode();
           setIsAuthModalOpen(false);
         }}
       />
@@ -1912,12 +2021,25 @@ export default function App() {
           />
         )}
       </AnimatePresence> */}
+      <ProfilePopupModal
+        isOpen={isProfileModalOpen}
+        viewedProfile={viewedProfile}
+        onClose={() => {
+          setIsProfileModalOpen(false);
+          setViewedProfile(null);
+        }}
+        onNavigateLibrary={handleOpenLibrary}
+        onNavigateReleases={handleOpenReleases}
+        onNavigatePlaylist={handleNavigatePlaylist}
+        onNavigateAlbum={handleNavigateAlbum}
+      />
     </div>
     </PlaylistContextMenuProvider>
     </TrackContextMenuProvider>
     </ArtistNavigationProvider>
     </SongNavigationProvider>
     </AlbumNavigationProvider>
+    </LayoutGroup>
     </MotionConfig>
   );
 }

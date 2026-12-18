@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { SpinnerSteps } from "@/components/motion/loader";
 import { cn } from "@/lib/utils";
-import { FullScreenIcon, NowPlayingViewIcon, PlayActiveIcon } from "@/ui/icons";
+import { MaximizeSquareMinimalisticIcon, PlayActiveIcon, SidebarMinimalisticIcon } from "@/ui/icons";
 import { tauriFetch } from "../../../datasource/youtube/tauriFetch";
 import { usePlayerSelector } from "../../../player/playerStore";
 import { getVideoArtworkFallback } from "../../../datasource/youtube/artwork";
@@ -10,6 +10,7 @@ import { SpotifyService } from "../../../services/SpotifyService";
 import { useArtworkDominantColor } from "../../hooks/useArtworkDominantColor";
 import { TrackInfo } from "./TrackInfo";
 import { PlaybackControls } from "./PlaybackControls";
+import { PlaybackOptions } from "./PlaybackOptions";
 import { SeekBar } from "./SeekBar";
 import { VolumeControl } from "./VolumeControl";
 import { LyricsButton } from "./LyricsButton";
@@ -230,7 +231,7 @@ export function PlayerBar({ onToggleLyrics, onToggleQueue: _onToggleQueue, isQue
 
       <div
         style={coverAmbienceStyle}
-        className="group/playerbar flex shrink-0 items-center rounded-2xl bg-card text-foreground border border-border/30 shadow-md px-4 py-2 min-h-[72px]"
+        className="group/playerbar flex shrink-0 items-center rounded-[14px] bg-background text-foreground border border-white/[0.06] shadow-[0_8px_28px_rgba(0,0,0,0.45)] px-4 py-2 min-h-[72px]"
       >
         <div className="grid w-full grid-cols-[minmax(250px,1.3fr)_minmax(320px,2fr)_minmax(180px,1fr)] items-center gap-4">
           {/* Left: Track Info & Like */}
@@ -257,41 +258,43 @@ export function PlayerBar({ onToggleLyrics, onToggleQueue: _onToggleQueue, isQue
             >
               {/* Lyrics Button */}
               <LyricsButton onToggle={onToggleLyrics} />
-
-              {/* Sidebar Button (Now Playing / Queue / Recent panel toggle) */}
-              <button
-                type="button"
-                className={cn(
-                  "flex size-8 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer",
-                  isSidebarOpen
-                    ? "bg-card text-primary"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-                onClick={handleToggleSidebar}
-                aria-label={isSidebarOpen ? "Close sidebar panel" : "Open sidebar panel"}
-                title={isSidebarOpen ? "Close sidebar panel" : "Open sidebar panel"}
-              >
-                <NowPlayingViewIcon size={17} />
-              </button>
-
-              {/* Fullscreen Button */}
-              <button
-                type="button"
-                className={cn(
-                  "flex size-8 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer",
-                  isFullscreen
-                    ? "bg-card text-primary"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-                onClick={handleToggleFullscreen}
-                aria-label={isFullscreen ? "Exit full screen" : "Full screen"}
-                title={isFullscreen ? "Exit full screen" : "Full screen"}
-              >
-                <FullScreenIcon size={17} />
-              </button>
             </div>
 
+            <PlaybackOptions />
+
+            {/* Queue / Now Playing panel toggle */}
+            <button
+              type="button"
+              className={cn(
+                "flex size-8 items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer",
+                isSidebarOpen
+                  ? "bg-white/[0.1] text-primary"
+                  : "text-muted-foreground hover:text-foreground hover:bg-white/[0.06]",
+              )}
+              onClick={handleToggleSidebar}
+              aria-label={isSidebarOpen ? "Close sidebar panel" : "Open sidebar panel"}
+              title={isSidebarOpen ? "Close sidebar panel" : "Open sidebar panel"}
+            >
+              <SidebarMinimalisticIcon size={17} />
+            </button>
+
             <VolumeControl />
+
+            {/* Fullscreen Button */}
+            <button
+              type="button"
+              className={cn(
+                "flex size-8 items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer",
+                isFullscreen
+                  ? "bg-white/[0.1] text-primary"
+                  : "text-muted-foreground hover:text-foreground hover:bg-white/[0.06]",
+              )}
+              onClick={handleToggleFullscreen}
+              aria-label={isFullscreen ? "Exit full screen" : "Full screen"}
+              title={isFullscreen ? "Exit full screen" : "Full screen"}
+            >
+              <MaximizeSquareMinimalisticIcon size={17} />
+            </button>
           </div>
         </div>
       </div>

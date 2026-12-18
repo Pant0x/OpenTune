@@ -9,8 +9,11 @@
  * variant so each surface keeps pixel parity with what it renders today.
  */
 
-import { memo, useCallback, useMemo, type CSSProperties } from "react";
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, type CSSProperties } from "react";
+import { motion } from "motion/react";
+import { LYRIC_LINE_SPRING } from "@/components/motion/player-animations";
 import { cn } from "@/lib/utils";
+import type { LyricWord } from "../../../datasource/types";
 import {
   cleanAdlibBrackets,
   isRtlText,
@@ -31,6 +34,8 @@ export interface LyricLineViewProps {
   index: number;
   /** Caller passes duet-processed display text; raw text when duet mode is off. */
   text: string;
+  /** Optional real word/syllable timestamps (TTML, YRC, Enhanced LRC). */
+  words?: LyricWord[];
   isActive: boolean;
   /**
    * 0..1 karaoke fill, painted as `--sweep`. Omitted when the parent paints the var itself
@@ -71,59 +76,90 @@ export interface CachedLyricWord {
   el: HTMLElement;
   start: number;
   end: number;
+  tStart?: number;
+  tEnd?: number;
   isAdlib?: boolean;
   state?: "sung" | "unsung" | "active";
 }
 
+function readCachedLyricWords(lineEl: HTMLElement): CachedLyricWord[] {
+  const el = lineEl as HTMLElement & { __lyricWords?: CachedLyricWord[] };
+  if (el.__lyricWords) return el.__lyricWords;
+
+  const wordNodes = lineEl.querySelectorAll<HTMLElement>(".lyric-word");
+  const words: CachedLyricWord[] = [];
+  for (let i = 0; i < wordNodes.length; i++) {
+    const wEl = wordNodes[i]!;
+    const start = parseFloat(wEl.dataset.start || "0");
+    const end = parseFloat(wEl.dataset.end || "1");
+    const rawTStart = wEl.dataset.tstart;
+    const rawTEnd = wEl.dataset.tend;
+    const tStart = rawTStart !== undefined ? parseFloat(rawTStart) : undefined;
+    const tEnd = rawTEnd !== undefined ? parseFloat(rawTEnd) : undefined;
+    const isAdlib = wEl.dataset.adlib === "true";
+    words.push({
+      el: wEl,
+      start,
+      end,
+      tStart: tStart !== undefined && Number.isFinite(tStart) ? tStart : undefined,
+      tEnd: tEnd !== undefined && Number.isFinite(tEnd) ? tEnd : undefined,
+      isAdlib,
+      state: (wEl.dataset.state as CachedLyricWord["state"]) || undefined,
+    });
+  }
+  el.__lyricWords = words;
+  return words;
+}
+
 /**
  * Sweeps words sequentially across the active line at 60fps (snake karaoke).
- * Avoids React re-renders by writing directly to word element datasets and style properties.
+ * Uses exact millisecond word/syllable timestamps when present, falling back to
+ * normalized progress for line-synced LRC sources.
  */
-export function updateLineWordsSweep(lineEl: HTMLElement, rawProgress: number): void {
+export function updateLineWordsSweep(
+  lineEl: HTMLElement,
+  rawProgress: number,
+  playbackTimeSec?: number,
+): void {
   const progress = Math.min(1, Math.max(0, rawProgress));
   lineEl.style.setProperty("--sweep", `${(progress * 100).toFixed(2)}%`);
 
-  const el = lineEl as HTMLElement & { __lyricWords?: CachedLyricWord[] };
-  let words = el.__lyricWords;
-  if (!words) {
-    const wordNodes = lineEl.querySelectorAll<HTMLElement>(".lyric-word");
-    words = [];
-    for (let i = 0; i < wordNodes.length; i++) {
-      const wEl = wordNodes[i]!;
-      const start = parseFloat(wEl.dataset.start || "0");
-      const end = parseFloat(wEl.dataset.end || "1");
-      const isAdlib = wEl.dataset.adlib === "true";
-      words.push({ el: wEl, start, end, isAdlib, state: (wEl.dataset.state as any) || undefined });
-    }
-    el.__lyricWords = words;
-  }
+  const words = readCachedLyricWords(lineEl);
 
   for (let i = 0; i < words.length; i++) {
     const w = words[i]!;
+    const hasExactTime = playbackTimeSec !== undefined && w.tStart !== undefined && w.tEnd !== undefined;
+
     if (w.isAdlib) {
-      // Ad-libs illuminate 100% all at once across all characters without any letter-by-letter wipe
-      if (w.state !== "sung" || w.el.dataset.state !== "sung") {
-        w.state = "sung";
-        w.el.dataset.state = "sung";
-        w.el.style.setProperty("--w-sweep", "100%");
+      const adlibLit = !hasExactTime || playbackTimeSec! >= w.tStart! - 0.04;
+      const nextState: "sung" | "unsung" = adlibLit ? "sung" : "unsung";
+      const nextSweep = adlibLit ? "100%" : "0%";
+      if (w.state !== nextState || w.el.dataset.state !== nextState) {
+        w.state = nextState;
+        w.el.dataset.state = nextState;
+        w.el.style.setProperty("--w-sweep", nextSweep);
       }
       continue;
     }
 
-    if (progress >= w.end) {
+    const cursor = hasExactTime ? playbackTimeSec! : progress;
+    const spanStart = hasExactTime ? w.tStart! : w.start;
+    const spanEnd = hasExactTime ? w.tEnd! : w.end;
+
+    if (cursor >= spanEnd) {
       if (w.state !== "sung" || w.el.dataset.state !== "sung") {
         w.state = "sung";
         w.el.dataset.state = "sung";
         w.el.style.setProperty("--w-sweep", "100%");
       }
-    } else if (progress <= w.start) {
+    } else if (cursor <= spanStart) {
       if (w.state !== "unsung" || w.el.dataset.state !== "unsung") {
         w.state = "unsung";
         w.el.dataset.state = "unsung";
         w.el.style.setProperty("--w-sweep", "0%");
       }
     } else {
-      const frac = (progress - w.start) / Math.max(0.0001, w.end - w.start);
+      const frac = (cursor - spanStart) / Math.max(0.0001, spanEnd - spanStart);
       w.state = "active";
       if (w.el.dataset.state !== "active") {
         w.el.dataset.state = "active";
@@ -138,20 +174,7 @@ export function updateLineWordsSweep(lineEl: HTMLElement, rawProgress: number): 
  */
 export function setLineSweepState(lineEl: HTMLElement, state: "sung" | "unsung"): void {
   lineEl.style.setProperty("--sweep", state === "sung" ? "100%" : "0%");
-  const el = lineEl as HTMLElement & { __lyricWords?: CachedLyricWord[] };
-  let words = el.__lyricWords;
-  if (!words) {
-    const wordNodes = lineEl.querySelectorAll<HTMLElement>(".lyric-word");
-    words = [];
-    for (let i = 0; i < wordNodes.length; i++) {
-      const wEl = wordNodes[i]!;
-      const start = parseFloat(wEl.dataset.start || "0");
-      const end = parseFloat(wEl.dataset.end || "1");
-      const isAdlib = wEl.dataset.adlib === "true";
-      words.push({ el: wEl, start, end, isAdlib });
-    }
-    el.__lyricWords = words;
-  }
+  const words = readCachedLyricWords(lineEl);
 
   const sweepVal = state === "sung" ? "100%" : "0%";
   for (let i = 0; i < words.length; i++) {
@@ -166,6 +189,7 @@ function areLyricLinePropsEqual(prev: LyricLineViewProps, next: LyricLineViewPro
   return (
     prev.index === next.index &&
     prev.text === next.text &&
+    prev.words === next.words &&
     prev.isActive === next.isActive &&
     prev.sweep01 === next.sweep01 &&
     prev.sweepEnabled === next.sweepEnabled &&
@@ -187,6 +211,7 @@ function areLyricLinePropsEqual(prev: LyricLineViewProps, next: LyricLineViewPro
 export const LyricLineView = memo(function LyricLineView({
   index,
   text,
+  words,
   isActive,
   sweep01,
   sweepEnabled = true,
@@ -206,8 +231,10 @@ export const LyricLineView = memo(function LyricLineView({
   emptyStyle = "dots",
   className,
 }: LyricLineViewProps) {
+  const rowElRef = useRef<HTMLElement | null>(null);
   const attach = useCallback(
     (element: HTMLElement | null) => {
+      rowElRef.current = element;
       register?.(index, element);
       elementRef?.(element);
     },
@@ -237,9 +264,82 @@ export const LyricLineView = memo(function LyricLineView({
     (!alignment || alignment === "left") && "self-start text-start origin-left",
   );
 
-  // Split tokens into snake-wipe word items with proportional durations
+  // Split tokens into snake-wipe word/syllable items using real timestamps when available
+  type WordItem = {
+    id: string;
+    text: string;
+    isWord: boolean;
+    start: number;
+    end: number;
+    tStart?: number;
+    tEnd?: number;
+  };
+
   const wordTokens = useMemo(() => {
     if (!cleanedText.trim()) return [];
+
+    if (words && words.length > 0) {
+      const firstT = words[0]!.startTimeSec;
+      const lastT = Math.max(firstT + 0.1, words.reduce((max, w) => Math.max(max, w.endTimeSec), firstT));
+      const totalSpan = lastT - firstT;
+
+      const groups: Array<{ type: "main" | "adlib"; items: WordItem[] }> = [];
+      let currentGroupType: "main" | "adlib" | null = null;
+      let currentItems: WordItem[] = [];
+
+      const flushGroup = () => {
+        if (currentGroupType !== null && currentItems.length > 0) {
+          groups.push({ type: currentGroupType, items: currentItems });
+          currentItems = [];
+        }
+      };
+
+      words.forEach((word, wIdx) => {
+        const groupType: "main" | "adlib" = word.isAdlib && enableAdlibs ? "adlib" : "main";
+        if (groupType !== currentGroupType) {
+          flushGroup();
+          currentGroupType = groupType;
+        }
+        const safeText = unmaskProfanity(word.text);
+        const parts = safeText.match(/(\S+|\s+)/g) || [];
+        const nonSpaceChars = parts.reduce((sum, p) => (/\S/.test(p) ? sum + p.length : sum), 0);
+        const wordDur = Math.max(0.02, word.endTimeSec - word.startTimeSec);
+        let charAcc = 0;
+
+        parts.forEach((part, pIdx) => {
+          const isWord = /\S/.test(part);
+          if (!isWord) {
+            currentItems.push({
+              id: `w-${wIdx}-${pIdx}`,
+              text: part,
+              isWord: false,
+              start: 0,
+              end: 0,
+            });
+            return;
+          }
+          const subStartSec = nonSpaceChars > 0
+            ? word.startTimeSec + (charAcc / nonSpaceChars) * wordDur
+            : word.startTimeSec;
+          charAcc += part.length;
+          const subEndSec = nonSpaceChars > 0
+            ? word.startTimeSec + (charAcc / nonSpaceChars) * wordDur
+            : word.endTimeSec;
+          currentItems.push({
+            id: `w-${wIdx}-${pIdx}`,
+            text: part,
+            isWord: true,
+            start: Math.min(1, Math.max(0, (subStartSec - firstT) / totalSpan)),
+            end: Math.min(1, Math.max(0, (subEndSec - firstT) / totalSpan)),
+            tStart: subStartSec,
+            tEnd: subEndSec,
+          });
+        });
+      });
+
+      flushGroup();
+      if (groups.length > 0) return groups;
+    }
 
     const hasMainTokens = tokens.some((t) => t.type === "main" && /\S/.test(t.text));
 
@@ -260,7 +360,7 @@ export const LyricLineView = memo(function LyricLineView({
     let accumulatedChars = 0;
     return tokens.map((token, tIdx) => {
       const parts = token.text.match(/(\S+|\s+)/g) || [token.text];
-      const items = parts.map((part, pIdx) => {
+      const items: WordItem[] = parts.map((part, pIdx) => {
         const isWord = /\S/.test(part);
         if (!isWord) {
           return {
@@ -298,7 +398,14 @@ export const LyricLineView = memo(function LyricLineView({
         items,
       };
     });
-  }, [cleanedText, tokens]);
+  }, [cleanedText, tokens, words, enableAdlibs]);
+
+  useLayoutEffect(() => {
+    const el = rowElRef.current as (HTMLElement & { __lyricWords?: CachedLyricWord[] }) | null;
+    if (el) {
+      el.__lyricWords = undefined;
+    }
+  }, [wordTokens]);
 
   // An empty LRC line is a real instrumental beat, not junk.
   if (!cleanedText.trim()) {
@@ -365,6 +472,8 @@ export const LyricLineView = memo(function LyricLineView({
             className="lyric-word inline-block"
             data-start={item.start.toFixed(4)}
             data-end={item.end.toFixed(4)}
+            data-tstart={item.tStart !== undefined ? item.tStart.toFixed(4) : undefined}
+            data-tend={item.tEnd !== undefined ? item.tEnd.toFixed(4) : undefined}
             data-state={state}
             style={wordSweepStyle}
           >
@@ -394,6 +503,8 @@ export const LyricLineView = memo(function LyricLineView({
               className="lyric-word inline-block"
               data-start={item.start.toFixed(4)}
               data-end={item.end.toFixed(4)}
+              data-tstart={item.tStart !== undefined ? item.tStart.toFixed(4) : undefined}
+              data-tend={item.tEnd !== undefined ? item.tEnd.toFixed(4) : undefined}
               data-state={state}
               data-adlib="true"
               style={wordSweepStyle}
@@ -429,32 +540,34 @@ export const LyricLineView = memo(function LyricLineView({
   ) : null;
 
   if (size === "fullscreen") {
+    const activeFilter = isActive ? "blur(0px)" : (depthStyle?.filter && depthStyle.filter !== "none" ? depthStyle.filter : "blur(0px)");
+    const activeOpacity = isActive ? 1 : (depthStyle?.opacity ?? 0.55);
     return (
-      <button
+      <motion.button
         ref={attach}
         type="button"
         dir={isArabic ? "rtl" : "ltr"}
         tabIndex={tabbable ? 0 : -1}
         aria-current={isActive ? "true" : undefined}
         onFocus={() => onFocusLine?.(index)}
+        initial={false}
+        animate={{
+          scale: reduceMotion ? 1 : (isActive ? 1.035 : 0.985),
+          opacity: activeOpacity,
+          filter: reduceMotion ? "blur(0px)" : activeFilter,
+        }}
+        whileHover={!isActive && !reduceMotion ? { opacity: 0.95, scale: 1, filter: "blur(0px)" } : undefined}
+        transition={reduceMotion ? { duration: 0 } : LYRIC_LINE_SPRING}
         className={cn(
-          "group relative text-pretty font-bold leading-[1.16] tracking-[-0.035em] max-w-full synced-line lyrics-lyricsContent-lyric",
+          "group relative text-pretty font-bold leading-[1.16] tracking-[-0.035em] max-w-full synced-line lyrics-lyricsContent-lyric will-change-[transform,opacity,filter]",
           alignClass,
           isArabic && "font-arabic tracking-normal font-black leading-snug",
-          "transition-all duration-400 ease-[cubic-bezier(0.25,1,0.5,1)] will-change-[transform,opacity,filter]",
           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer",
           isActive && "is-active lyrics-lyricsContent-active",
           sweeps ? "lyric-sweep font-black" : "text-foreground font-semibold",
-          adlibLine && isActive && "opacity-90",
-          adlibLine && !isActive && "opacity-50 italic",
-          !isActive && "hover:opacity-95 hover:filter-none hover:scale-100",
+          adlibLine && !isActive && "italic",
         )}
-        style={{
-          ...(sweepStyle ?? {}),
-          opacity: isActive ? 1 : depthStyle?.opacity,
-          filter: isActive ? "none" : depthStyle?.filter,
-          transform: isActive ? "scale(1.035) translateZ(0)" : "scale(0.985) translateZ(0)",
-        }}
+        style={sweepStyle}
         onClick={(e) => {
           e.stopPropagation();
           if (e.shiftKey && onSyncLine) {
@@ -467,16 +580,28 @@ export const LyricLineView = memo(function LyricLineView({
       >
         {tokenNodes}
         {translationNode}
-      </button>
+      </motion.button>
     );
   }
 
   if (size === "song") {
     return (
-      <button
+      <motion.button
         ref={attach}
         type="button"
         dir={isArabic ? "rtl" : "ltr"}
+        initial={false}
+        animate={
+          reduceMotion
+            ? { scale: 1, opacity: isActive ? 1 : 0.6, filter: "blur(0px)" }
+            : {
+                scale: isActive ? 1.04 : 0.96,
+                opacity: isActive ? 1 : (adlibLine ? 0.32 : 0.42),
+                filter: isActive ? "blur(0px)" : "blur(1.2px)",
+              }
+        }
+        whileHover={!isActive && !reduceMotion ? { opacity: 0.9, scale: 1.01, filter: "blur(0px)" } : undefined}
+        transition={reduceMotion ? { duration: 0 } : LYRIC_LINE_SPRING}
         onClick={(e) => {
           e.stopPropagation();
           if (e.shiftKey && onSyncLine) {
@@ -488,17 +613,16 @@ export const LyricLineView = memo(function LyricLineView({
         title="Click to jump to line (Shift+Click to sync to current playback time)"
         style={sweepStyle}
         className={cn(
-          "cursor-pointer font-bold leading-snug tracking-tight select-text text-2xl sm:text-3xl lg:text-[34px] origin-center max-w-[92%] mx-auto block",
-          "transition-all duration-350 ease-[cubic-bezier(0.25,1,0.5,1)] will-change-[transform,opacity,filter]",
+          "cursor-pointer font-bold leading-snug tracking-tight select-text text-2xl sm:text-3xl lg:text-[34px] origin-center max-w-[92%] mx-auto block will-change-[transform,opacity,filter]",
           isArabic && "font-arabic tracking-normal font-black leading-snug",
-          isActive && !adlibLine && "lyric-sweep text-white scale-[1.05] opacity-100 [text-shadow:0_0_12px_rgba(255,255,255,0.4)]",
-          isActive && adlibLine && "lyric-sweep text-white italic scale-[1.03] opacity-100 [text-shadow:0_0_12px_rgba(255,255,255,0.4)]",
-          !isActive && !adlibLine && "text-white/40 scale-100 opacity-60 hover:text-white/85 hover:opacity-90 hover:scale-[1.015]",
-          !isActive && adlibLine && "text-white/30 italic font-medium scale-100 opacity-45 hover:text-white/60 hover:opacity-75",
+          isActive && "lyric-sweep text-white [text-shadow:0_0_12px_rgba(255,255,255,0.4)]",
+          isActive && adlibLine && "italic",
+          !isActive && !adlibLine && "text-white",
+          !isActive && adlibLine && "text-white italic font-medium",
         )}
       >
         {tokenNodes}
-      </button>
+      </motion.button>
     );
   }
 

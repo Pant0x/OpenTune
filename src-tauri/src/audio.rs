@@ -27,6 +27,7 @@ use serde::Serialize;
 use symphonia::core::io::MediaSource;
 use tauri::{AppHandle, Emitter};
 
+use crate::audio_dsp;
 use crate::MediaBuffer;
 
 /// How often position is reported and the end of a track is checked for.
@@ -210,6 +211,7 @@ struct Deck {
     track_id: Option<String>,
     duration_sec: f64,
     health: Option<DeckHealth>,
+    position: Arc<audio_dsp::SourcePosition>,
 }
 
 impl Deck {
@@ -220,6 +222,7 @@ impl Deck {
         self.track_id = None;
         self.duration_sec = 0.0;
         self.health = None;
+        self.position = Arc::new(audio_dsp::SourcePosition::new(48000));
     }
 
     /// False only when a probe exists and says the source is broken. No probe means healthy.
@@ -259,6 +262,10 @@ pub(crate) enum Command {
         muted: bool,
     },
     Rate(f32),
+    Effects {
+        sink_speed: f32,
+        settings: audio_dsp::DspSettings,
+    },
     /// Reopens the stream on a different device, `None` for the OS default. Both decks are lost
     /// with the old stream — the caller reloads whatever was playing, the same way a track
     /// recovers from a dead connection elsewhere in this pipeline.
@@ -646,12 +653,14 @@ fn run(
             track_id: None,
             duration_sec: 0.0,
             health: None,
+            position: Arc::new(audio_dsp::SourcePosition::new(48000)),
         },
         Deck {
             sink: Player::connect_new(stream.mixer()),
             track_id: None,
             duration_sec: 0.0,
             health: None,
+            position: Arc::new(audio_dsp::SourcePosition::new(48000)),
         },
     ];
     for deck in &decks {
@@ -669,6 +678,7 @@ fn run(
         playing: false,
         fade: None,
         last_seek: None,
+        dsp: Arc::new(audio_dsp::DspController::new()),
     };
 
     if ready.send(Ok(())).is_err() {
@@ -713,6 +723,7 @@ struct Engine {
     playing: bool,
     fade: Option<Fade>,
     last_seek: Option<Instant>,
+    dsp: Arc<audio_dsp::DspController>,
 }
 
 /// Standard output gain factor: 1.0 for full standard volume.
@@ -764,13 +775,19 @@ impl Engine {
                 let deck = &mut self.decks[index];
                 deck.sink.stop();
                 deck.sink = Player::connect_new(self._stream.mixer());
-                deck.sink.append(source);
+                let pos = Arc::new(audio_dsp::SourcePosition::new(source.sample_rate().get()));
+                let processed: BoxedSource =
+                    Box::new(audio_dsp::DspSource::new(source, self.dsp.clone(), pos.clone()));
+                deck.sink.append(processed);
                 deck.sink.pause();
                 deck.sink.set_volume(volume);
+                // Keep rodio's Speed fixed at 1.0 so `UniformSourceIterator` never locks a cached
+                // sample rate across the whole stream; `DspSource` handles live varispeed itself.
                 deck.sink.set_speed(1.0);
                 deck.track_id = Some(track_id);
                 deck.duration_sec = duration;
                 deck.health = health;
+                deck.position = pos;
 
                 if !standby {
                     self.playing = false;
@@ -808,6 +825,8 @@ impl Engine {
                 self.playing = false;
             }
             Command::Seek(seconds) => {
+                // Since `rodio::Speed` stays at 1.0 and varispeed happens inside `DspSource`,
+                // `try_seek` passes media seconds directly to the underlying decoder.
                 let target = Duration::from_secs_f64(seconds.max(0.0));
                 self.last_seek = Some(Instant::now());
                 if let Err(error) = self.decks[self.active].sink.try_seek(target) {
@@ -822,11 +841,13 @@ impl Engine {
                     self.decks[self.active].sink.set_volume(self.output_volume());
                 }
             }
-            Command::Rate(_rate) => {
-                self.rate = 1.0;
-                for deck in &self.decks {
-                    deck.sink.set_speed(1.0);
-                }
+            Command::Rate(rate) => {
+                self.rate = rate.clamp(0.25, 4.0);
+                self.dsp.set_speed(self.rate);
+            }
+            Command::Effects { sink_speed, settings } => {
+                self.rate = sink_speed.clamp(0.25, 4.0);
+                self.dsp.update(settings);
             }
             Command::Transition { track_id, fade_ms, reply } => {
                 let standby = self.standby();
@@ -913,12 +934,14 @@ impl Engine {
                             track_id: None,
                             duration_sec: 0.0,
                             health: None,
+                            position: Arc::new(audio_dsp::SourcePosition::new(48000)),
                         },
                         Deck {
                             sink: Player::connect_new(stream.mixer()),
                             track_id: None,
                             duration_sec: 0.0,
                             health: None,
+                            position: Arc::new(audio_dsp::SourcePosition::new(48000)),
                         },
                     ];
                     for deck in &decks {
@@ -943,7 +966,7 @@ impl Engine {
                 let _ = reply.send(PlaybackStatusPayload {
                     track_id: deck.track_id.clone(),
                     is_playing: self.playing,
-                    position_sec: deck.sink.get_pos().as_secs_f64(),
+                    position_sec: deck.position.get_sec(),
                     duration_sec: deck.duration_sec,
                 });
             }
@@ -1014,7 +1037,7 @@ impl Engine {
             "native-audio-position",
             PositionEvent {
                 track_id,
-                position_sec: self.decks[index].sink.get_pos().as_secs_f64(),
+                position_sec: self.decks[index].position.get_sec(),
                 duration_sec: self.decks[index].duration_sec,
             },
         );

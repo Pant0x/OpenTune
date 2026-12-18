@@ -5,7 +5,15 @@ import {
   usesRustAudioEngine,
 } from "../ui/settings/audioEngine";
 import type { RustAudioSource } from "../datasource/types";
+import {
+  type AudioEffectsState,
+  computeEffectiveRates,
+  getAudioEffectsState,
+  onAudioEffectsChange,
+} from "../ui/settings/audioEffects";
 import * as rustAudio from "./rustAudio";
+import { SoundCloudService } from "../services/SoundCloudService";
+import { WebAudioDspGraph } from "./webAudioDsp";
 
 type YouTubePlayerEvent = {
   data: number;
@@ -290,6 +298,8 @@ export class AudioEngine {
   private fadeIntervalId: number | null = null;
   private muted = false;
   private playbackRate = 1;
+  private webDsp = new WebAudioDspGraph();
+  private unsubEffects: (() => void) | null = null;
   private onEnded: (() => void) | null = null;
   private endedAt: { positionSec: number; durationSec: number } | null = null;
   private loadRequestId = 0;
@@ -303,6 +313,14 @@ export class AudioEngine {
 
   constructor() {
     audioEngines.add(this);
+    const initial = getAudioEffectsState();
+    this.playbackRate = computeEffectiveRates(initial).sinkSpeed;
+    this.unsubEffects = onAudioEffectsChange((effects) => {
+      this.playbackRate = computeEffectiveRates(effects).sinkSpeed;
+      if (playbackOwner === this || this.rustTrackId || this.audio) {
+        this.applyEffectsToOutputs(effects);
+      }
+    });
   }
 
   usesNativeAudio(): boolean {
@@ -323,12 +341,37 @@ export class AudioEngine {
   ): Promise<void> {
     if (this.useRustAudio) {
       if (!rustSource) {
+        if (audioData || sourceUrl) {
+          this.releaseIframePlayer();
+          this.releaseRustAudio();
+          await this.loadNativeAudio(videoId, audioData, mimeType, sourceUrl);
+          return;
+        }
         throw new Error("Rust playback requires a resolved audio source.");
       }
       this.releaseIframePlayer();
       // `loadRustAudio` releases the `<audio>` element itself, so both entry points get it.
-      await this.loadRustAudio(videoId, rustSource, durationSec ?? 0);
-      return;
+      try {
+        await this.loadRustAudio(videoId, rustSource, durationSec ?? 0);
+        return;
+      } catch (rustError) {
+        if (/^sc[:_]/i.test(videoId)) {
+          rustAudio.warn("AudioEngine SoundCloud rust decode fallback", rustError);
+          this.releaseRustAudio();
+          if (audioData || sourceUrl) {
+            await this.loadNativeAudio(videoId, audioData, mimeType, sourceUrl);
+            return;
+          }
+          const resolved = await SoundCloudService.resolveStream(videoId);
+          if (resolved.kind === "url") {
+            await this.loadNativeAudio(videoId, undefined, resolved.mimeType, resolved.url);
+          } else {
+            await this.loadNativeAudio(videoId, resolved.bytes, resolved.mimeType, undefined);
+          }
+          return;
+        }
+        throw rustError;
+      }
     }
 
     if (this.useNativeAudio) {
@@ -611,6 +654,9 @@ export class AudioEngine {
     // `stop()` above armed the idle timer; a disposed engine must not be woken by it.
     this.cancelStandbyTeardown();
     this.destroyStandby();
+    this.unsubEffects?.();
+    this.unsubEffects = null;
+    this.webDsp.destroy();
     audioEngines.delete(this);
   }
 
@@ -833,6 +879,7 @@ export class AudioEngine {
       this.currentVideoId = videoId;
       this.loadRequestId += 1;
       rustAudio.adoptTransitioned(videoId, this.rustDurationSec);
+      await this.syncRustEffects(getAudioEffectsState());
       logInternalInfo("AudioEngine.transitionToPreloaded rust", { videoId, fadeMs });
       return true;
     }
@@ -1028,7 +1075,7 @@ export class AudioEngine {
     this.rustDurationSec = duration;
     this.currentVideoId = videoId;
     await rustAudio.setVolume(this.volume, this.muted);
-    await rustAudio.setRate(this.playbackRate);
+    await this.syncRustEffects(getAudioEffectsState());
     logInternalInfo("AudioEngine rust audio loaded", {
       videoId,
       kind: source.kind,
@@ -1087,6 +1134,7 @@ export class AudioEngine {
     this.audio = audio;
     this.audioObjectUrl = sourceUrl ? null : objectUrl;
     this.currentVideoId = videoId;
+    this.webDsp.attach(audio, sourceUrl);
     this.applyNativeAudioSettings();
 
     await new Promise<void>((resolve, reject) => {
@@ -1122,37 +1170,60 @@ export class AudioEngine {
   }
 
   private applyNativeAudioSettings(): void {
+    const effects = getAudioEffectsState();
+    const { sinkSpeed } = computeEffectiveRates(effects);
+    this.playbackRate = sinkSpeed;
     if (!this.audio) return;
     this.audio.volume = this.muted ? 0 : this.volume * LUFS_14_NORMALIZATION_FACTOR;
     this.audio.muted = this.muted;
-    this.audio.playbackRate = this.playbackRate;
-    /*
-     * Pitch correction on. Without it a speed change transposes the music, which is fine for
-     * a podcast and unacceptable for a song. The property is prefixed on WebKit and absent in
-     * older engines, so it is set defensively rather than assumed.
-     */
+    this.audio.playbackRate = effects.isPitchLinked ? sinkSpeed : effects.playbackRate;
     const pitchPreserving = this.audio as HTMLAudioElement & {
       preservesPitch?: boolean;
       webkitPreservesPitch?: boolean;
     };
-    if ("preservesPitch" in pitchPreserving) pitchPreserving.preservesPitch = true;
-    if ("webkitPreservesPitch" in pitchPreserving) pitchPreserving.webkitPreservesPitch = true;
+    const preserve = !effects.isPitchLinked;
+    if ("preservesPitch" in pitchPreserving) pitchPreserving.preservesPitch = preserve;
+    if ("webkitPreservesPitch" in pitchPreserving) pitchPreserving.webkitPreservesPitch = preserve;
+    this.webDsp.apply(effects);
   }
 
-  /** 1 is normal speed. Always 1.0x native speed. */
-  setPlaybackRate(_rate?: number): void {
-    this.playbackRate = 1;
-    if (this.useRustAudio && !this.iframeFallbackActive) {
-      void rustAudio.setRate(1).catch((error: unknown) => {
-        rustAudio.warn("AudioEngine rust rate failed", error);
+  private async syncRustEffects(effects: AudioEffectsState): Promise<void> {
+    const { sinkSpeed, pitchShiftRatio } = computeEffectiveRates(effects);
+    this.playbackRate = sinkSpeed;
+    try {
+      await rustAudio.setEffects({
+        isEqEnabled: effects.isEqEnabled,
+        eqGains: [...effects.eqGains],
+        isReverbEnabled: effects.isReverbEnabled,
+        reverbLevel: effects.reverbLevel,
+        pitchShiftRatio,
+        sinkSpeed,
       });
+    } catch (error: unknown) {
+      rustAudio.warn("AudioEngine rust effects failed", error);
+    }
+  }
+
+  private applyEffectsToOutputs(effects: AudioEffectsState): void {
+    const { sinkSpeed } = computeEffectiveRates(effects);
+    this.playbackRate = sinkSpeed;
+    if (this.useRustAudio && !this.iframeFallbackActive && this.rustTrackId) {
+      void this.syncRustEffects(effects);
     }
     this.applyNativeAudioSettings();
-    this.player?.setPlaybackRate?.(1);
+    this.player?.setPlaybackRate?.(effects.playbackRate);
+  }
+
+  /** Applies explicit playback speed (0.5x..2.0x). */
+  setPlaybackRate(rate?: number): void {
+    const clamped = Math.min(2, Math.max(0.5, typeof rate === "number" && Number.isFinite(rate) ? rate : 1));
+    this.playbackRate = clamped;
+    const current = getAudioEffectsState();
+    this.applyEffectsToOutputs({ ...current, playbackRate: clamped });
   }
 
   getPlaybackRate(): number {
-    return 1;
+    return this.playbackRate;
   }
 
   private applyOutputVolume(): void {
@@ -1172,6 +1243,7 @@ export class AudioEngine {
   }
 
   private releaseNativeAudio(): void {
+    this.webDsp.detach();
     if (this.audio) {
       this.audio.pause();
       this.audio.removeAttribute("src");

@@ -11,6 +11,11 @@ import { WebviewWindow, getAllWebviewWindows } from "@tauri-apps/api/webviewWind
 import { LogicalPosition, LogicalSize, currentMonitor } from "@tauri-apps/api/window";
 import { MINI_WINDOW_LABEL } from "../mini/protocol";
 import { logInternalError } from "../internal/logging";
+import {
+  readOverlayAlwaysOnTop,
+  readOverlayPosition,
+  type OverlayPosition,
+} from "./settings/overlaySettings";
 
 export async function getMiniWindow(): Promise<WebviewWindow | null> {
   try {
@@ -21,11 +26,52 @@ export async function getMiniWindow(): Promise<WebviewWindow | null> {
   }
 }
 
-export async function openMiniWindow(): Promise<void> {
+async function placeMiniWindow(mini: WebviewWindow, pos: OverlayPosition): Promise<void> {
+  try {
+    const monitor = await currentMonitor();
+    const scale = monitor?.scaleFactor ?? 1;
+    const size = monitor?.size;
+    if (!size) return;
+    const screenWidth = size.width / scale;
+    const margin = 20;
+    const winWidth = 440;
+    const x =
+      pos === "top-left"
+        ? margin
+        : pos === "top-right"
+          ? Math.max(margin, screenWidth - winWidth - margin)
+          : Math.max(margin, Math.round((screenWidth - winWidth) / 2));
+    await mini.setPosition(new LogicalPosition(x, margin));
+  } catch (error) {
+    logInternalError("miniWindow.position failed", error);
+  }
+}
+
+export async function repositionMiniWindow(pos = readOverlayPosition()): Promise<void> {
+  const existing = await getMiniWindow();
+  if (existing) {
+    await placeMiniWindow(existing, pos);
+  }
+}
+
+export async function syncMiniWindowAlwaysOnTop(alwaysOnTop = readOverlayAlwaysOnTop()): Promise<void> {
   try {
     const existing = await getMiniWindow();
     if (existing) {
+      await existing.setAlwaysOnTop(alwaysOnTop);
+    }
+  } catch {}
+}
+
+export async function openMiniWindow(): Promise<void> {
+  try {
+    const alwaysOnTop = readOverlayAlwaysOnTop();
+    const pos = readOverlayPosition();
+    const existing = await getMiniWindow();
+    if (existing) {
       try {
+        await existing.setAlwaysOnTop(alwaysOnTop);
+        await placeMiniWindow(existing, pos);
         await existing.setFocus();
       } catch {}
       return;
@@ -33,11 +79,11 @@ export async function openMiniWindow(): Promise<void> {
 
     const mini = new WebviewWindow(MINI_WINDOW_LABEL, {
       url: "mini.html",
-      title: "OpenTune Mini",
+      title: "OpenTune Overlay",
       decorations: false,
       transparent: true,
       shadow: true,
-      alwaysOnTop: true,
+      alwaysOnTop,
       skipTaskbar: true,
       resizable: false,
       minWidth: 380,
@@ -46,24 +92,7 @@ export async function openMiniWindow(): Promise<void> {
       height: 82,
     });
 
-    // Bottom-right of the current monitor, the corner mini players live in. Best effort:
-    // if the monitor cannot be read the window simply opens where the OS puts it.
-    try {
-      const monitor = await currentMonitor();
-      const scale = monitor?.scaleFactor ?? 1;
-      const size = monitor?.size;
-      if (size) {
-        const margin = 24;
-        await mini.setPosition(
-          new LogicalPosition(
-            size.width / scale - 440 - margin,
-            size.height / scale - 82 - margin,
-          ),
-        );
-      }
-    } catch (error) {
-      logInternalError("miniWindow.position failed", error);
-    }
+    await placeMiniWindow(mini, pos);
   } catch (error) {
     logInternalError("miniWindow.open failed", error);
   }

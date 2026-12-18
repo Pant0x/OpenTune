@@ -22,7 +22,9 @@ import {
   ThumbsUpActiveIcon,
   ThumbsUpIcon,
 } from "@/ui/icons";
-import { Loader, MusicVisualizer } from "@/components/motion/loader";
+import { Loader } from "@/components/motion/loader";
+import { EqualizerBars } from "@/components/motion/player-animations";
+import { useReduceMotion } from "../settings/renderEffects";
 import {
   getOfflineStatus,
   queueDownload,
@@ -34,6 +36,7 @@ import { libraryController, useLibraryState } from "../../player/playerStore";
 import { useTrackContextMenu } from "./TrackContextMenu";
 import { ArtistLinks } from "./ArtistLinks";
 import { TrackArtwork } from "./TrackArtwork";
+import { ExplicitBadge, TrackSourceBadge } from "./TrackMetaBadges";
 
 /**
  * Anything else a caller needs on the underlying button — the playlist page attaches
@@ -310,20 +313,6 @@ function RatingActions({ track }: { track: Track }) {
  * The letter is decorative — the accessible name is the full word, since "E" read aloud on
  * its own means nothing.
  */
-function ExplicitBadge() {
-  return (
-    <span
-      title="Explicit"
-      aria-label="Explicit"
-      role="img"
-      className="grid size-[15px] shrink-0 place-items-center rounded-[3px] bg-muted-foreground/85 text-[10px] font-bold leading-none text-background"
-    >
-      <span aria-hidden="true">E</span>
-    </span>
-  );
-}
-
-/** Shared by the always-on slot and the hover affordance, so the two cannot drift apart. */
 function SelectionCheckbox({
   title,
   isSelected,
@@ -386,6 +375,7 @@ export const TrackRow = memo(function TrackRow({
   children,
   ...buttonProps
 }: TrackRowProps) {
+  const reduceMotion = useReduceMotion();
   /*
    * The handlers, read at call time instead of captured at render time.
    *
@@ -496,9 +486,11 @@ export const TrackRow = memo(function TrackRow({
             {isCurrent && (
               <span className="absolute inset-0 flex items-center justify-end" aria-hidden="true">
                 {isPlaying ? (
-                  <MusicVisualizer
-                    bars={4}
-                    className="[--music-gap:2px] [--music-height:13px] [--music-width:17px]"
+                  <EqualizerBars
+                    isPlaying={isPlaying}
+                    reduceMotion={reduceMotion}
+                    className="h-3.5"
+                    barClassName="w-[3px] bg-primary"
                   />
                 ) : (
                   <PlayActiveIcon size={14} className="text-primary" />
@@ -524,9 +516,11 @@ export const TrackRow = memo(function TrackRow({
             )}
           >
             {isCurrent && isPlaying ? (
-              <MusicVisualizer
-                bars={3}
-                className="[--music-gap:2px] [--music-height:12px] [--music-width:14px]"
+              <EqualizerBars
+                isPlaying={isPlaying}
+                reduceMotion={reduceMotion}
+                className="h-3"
+                barClassName="w-[3px] bg-white"
               />
             ) : (
               <PlayActiveIcon size={16} className="text-white drop-shadow" />
@@ -545,6 +539,7 @@ export const TrackRow = memo(function TrackRow({
           >
             {track.title}
           </span>
+          <TrackSourceBadge track={track} />
           {track.isExplicit && <ExplicitBadge />}
         </span>
         <ArtistLinks

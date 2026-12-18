@@ -115,7 +115,7 @@ export function PlaylistArtworkModal({
 
         {/* Image Preview & Selection */}
         <div className="flex items-center gap-4">
-          <div className="relative size-28 shrink-0 overflow-hidden rounded-xl border border-white/10 bg-neutral-900 shadow-md">
+          <div className="relative size-28 shrink-0 overflow-hidden rounded-xl bg-neutral-900 shadow-md">
             {previewUrl ? (
               <TrackArtwork
                 artworkUrl={previewUrl}

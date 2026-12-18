@@ -11,7 +11,18 @@
  */
 export {};
 
-import { isVideoId, looksLikeYouTubeLink, parseYouTubeLink } from "./links";
+import {
+  buildOpenTuneAlbumWebUrl,
+  buildOpenTuneProfileLink,
+  buildOpenTuneTrackDeepLink,
+  buildOpenTuneTrackWebUrl,
+  isVideoId,
+  looksLikeOpenTuneLink,
+  looksLikeYouTubeLink,
+  parseOpenTuneLink,
+  parseOpenTuneProfileLink,
+  parseYouTubeLink,
+} from "./links";
 import type { ResolvedLink } from "../types";
 
 function check(condition: boolean, message: string): void {
@@ -134,5 +145,20 @@ check(!isVideoId("tooshort"), "ten characters is not eleven");
 check(!isVideoId("dQw4w9WgXcQ!"), "a character outside the alphabet disqualifies it");
 check(!isVideoId(""), "empty is not an id");
 check(!isVideoId(undefined), "absent is not an id");
+
+// OpenTune standalone share & deep links.
+const otWeb = buildOpenTuneTrackWebUrl("dQw4w9WgXcQ");
+const otDeep = buildOpenTuneTrackDeepLink("dQw4w9WgXcQ", 42);
+check(looksLikeYouTubeLink(otWeb), "recognizes OpenTune music share URL");
+check(looksLikeOpenTuneLink(otDeep), "recognizes OpenTune deep link");
+const otWebParsed = parseOpenTuneLink(otWeb);
+check(otWebParsed?.kind === "track" && otWebParsed.id === "dQw4w9WgXcQ", "parses OpenTune track share URL");
+const otDeepParsed = parseOpenTuneLink(otDeep);
+check(otDeepParsed?.kind === "track" && otDeepParsed.id === "dQw4w9WgXcQ", "parses OpenTune track deep link");
+const otAlbumParsed = parseOpenTuneLink(buildOpenTuneAlbumWebUrl("MPREb_abc123"));
+check(otAlbumParsed?.kind === "album" && otAlbumParsed.id === "MPREb_abc123", "parses OpenTune album URL");
+const profileLink = buildOpenTuneProfileLink({ handle: "pvnt0", username: "Panto" });
+const parsedProfile = parseOpenTuneProfileLink(profileLink);
+check(parsedProfile?.handle === "pvnt0" && parsedProfile?.username === "Panto", "parses OpenTune profile link");
 
 console.log("links.check.ts OK");

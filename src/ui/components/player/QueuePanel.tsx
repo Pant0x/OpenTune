@@ -10,9 +10,12 @@ import {
   PlayIcon,
   PlaylistAddIcon,
   PlusIcon,
+  RepeatActiveIcon,
+  RepeatIcon,
+  RepeatOneIcon,
   ShuffleActiveIcon,
   ShuffleIcon,
-  TrashIcon,
+  TrashBin2Icon,
   MenuDotsIcon,
 } from "@/ui/icons";
 import { Loader, MusicVisualizer } from "@/components/motion/loader";
@@ -44,6 +47,8 @@ import {
 } from "../ArtistLinks";
 import type { ArtistReference } from "../../../datasource/types";
 import { TrackArtwork } from "../TrackArtwork";
+import { ExplicitBadge, TrackSourceBadge } from "../TrackMetaBadges";
+import { getVideoArtworkFallback } from "../../../datasource/youtube/artwork";
 import { useTrackContextMenu } from "../TrackContextMenu";
 import { usePlayerUIState, playerUIStore } from "../../stores/playerUIStore";
 import { SquareAltArrowLeftIcon } from "@solar-icons/react/linear";
@@ -52,7 +57,7 @@ import { ArtworkLightboxModal } from "../ArtworkLightboxModal";
 import { usePlayHistory } from "../../../player/playHistory";
 import { SpotifyCreditsModal } from "./SpotifyCreditsModal";
 import { SpotifyScannableModal } from "./SpotifyScannableModal";
-import { SpotifyService, type SpotifyTrackCredits, type SpotifyArtistOverview } from "../../../services/SpotifyService";
+import { SpotifyService, useSpotifyArtistAvatar, type SpotifyTrackCredits, type SpotifyArtistOverview } from "../../../services/SpotifyService";
 import {
   findActiveLineIndex,
   getDynamicVocalMultiplier,
@@ -67,6 +72,7 @@ import { getLyricsOffset } from "../../settings/lyricsOffset";
 interface QueuePanelProps {
   onClose: () => void;
   onOpenHistory?: () => void;
+  queueOnly?: boolean;
 }
 
 interface SpotifyAboutArtistCardProps {
@@ -117,17 +123,20 @@ function SpotifyAboutArtistCard({
     >
       {/* Top Banner / Hero */}
       <div className="relative h-44 sm:h-52 w-full overflow-hidden bg-black/40">
+        <div className="absolute inset-0 size-full bg-gradient-to-br from-neutral-800 to-neutral-900 flex items-center justify-center">
+          <span className="text-3xl font-bold text-white/30">{artistName[0]}</span>
+        </div>
         {image ? (
           <img
+            key={image}
             src={image}
             alt={artistName}
-            className="size-full object-cover transition-transform duration-500 group-hover:scale-105"
+            onError={(e) => {
+              e.currentTarget.style.display = "none";
+            }}
+            className="relative size-full object-cover transition-transform duration-500 group-hover:scale-105"
           />
-        ) : (
-          <div className="size-full bg-gradient-to-br from-neutral-800 to-neutral-900 flex items-center justify-center">
-            <span className="text-3xl font-bold text-white/30">{artistName[0]}</span>
-          </div>
-        )}
+        ) : null}
 
         {/* Gradient overlay */}
         <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/35 to-black/20" />
@@ -198,6 +207,23 @@ function SpotifyAboutArtistCard({
           </p>
         ) : null}
       </div>
+    </div>
+  );
+}
+
+function RelatedArtistAvatar({ artist }: { artist: Artist }) {
+  const avatarUrl = useSpotifyArtistAvatar(artist.name, artist.artworkUrl);
+
+  return (
+    <div className="relative size-12 shrink-0 rounded-full overflow-hidden bg-muted/60">
+      <TrackArtwork
+        variant="artist"
+        preferProxy
+        artworkUrl={avatarUrl || artist.artworkUrl}
+        size={48}
+        iconSize={20}
+        className="size-full rounded-full object-cover"
+      />
     </div>
   );
 }
@@ -358,19 +384,7 @@ function RelatedShelfView({
               }}
               className="group flex flex-col items-center gap-1.5 shrink-0 w-16 text-center cursor-pointer hover:scale-105 transition-transform"
             >
-              <div className="size-12 rounded-full overflow-hidden bg-black/40 border border-white/10 ring-1 ring-white/10 group-hover:border-white/30">
-                {artist.artworkUrl ? (
-                  <img
-                    src={artist.artworkUrl}
-                    alt={artist.name}
-                    className="size-full object-cover"
-                  />
-                ) : (
-                  <div className="size-full flex items-center justify-center text-xs font-bold text-white/50">
-                    {artist.name[0]}
-                  </div>
-                )}
-              </div>
+              <RelatedArtistAvatar artist={artist} />
               <span className="truncate text-[11px] font-medium text-foreground/90 group-hover:text-foreground w-full">
                 {artist.name}
               </span>
@@ -395,7 +409,7 @@ function RelatedShelfView({
               }}
               className="group flex flex-col items-center gap-1.5 shrink-0 w-20 text-left cursor-pointer hover:scale-105 transition-transform"
             >
-              <div className="size-20 rounded-xl overflow-hidden bg-black/40 border border-white/10">
+              <div className="size-20 rounded-xl overflow-hidden bg-black/40">
                 <TrackArtwork
                   className="size-full object-cover rounded-xl"
                   size={80}
@@ -484,6 +498,7 @@ const QueueRow = memo(function QueueRow({
   onRemove,
   onStopAfter,
   onGenerateAfter,
+  onContextMenu,
   onPointerDown,
 }: {
   entry: QueueEntry;
@@ -497,6 +512,7 @@ const QueueRow = memo(function QueueRow({
   onRemove: (absoluteIndex: number) => void;
   onStopAfter: (absoluteIndex: number) => void;
   onGenerateAfter: (absoluteIndex: number) => void;
+  onContextMenu: (event: React.MouseEvent, track: Track) => void;
   onPointerDown: (
     event: React.PointerEvent<HTMLButtonElement>,
     absoluteIndex: number,
@@ -509,6 +525,7 @@ const QueueRow = memo(function QueueRow({
     <div
       data-queue-index={absoluteIndex}
       data-queue-section={section}
+      onContextMenu={(e) => onContextMenu(e, track)}
       className={cn(
         "group/queue-item relative flex items-center rounded transition-colors hover:bg-card",
         // The pointer handler writes --drag-translation; this is what renders the lift.
@@ -540,7 +557,8 @@ const QueueRow = memo(function QueueRow({
           <TrackArtwork
             className={cn("rounded", collapsed ? "size-11" : "size-10")}
             size={collapsed ? 44 : 40}
-            artworkUrl={track.artworkUrl}
+            preferProxy
+            artworkUrl={track.artworkUrl || (track.id ? getVideoArtworkFallback(track.id) : undefined)}
             iconSize={collapsed ? 20 : 18}
           />
           <span
@@ -561,28 +579,39 @@ const QueueRow = memo(function QueueRow({
         </span>
 
         {!collapsed && (
-          <span className="flex min-w-0 flex-col">
-            <span className="truncate text-sm text-foreground">{track.title}</span>
-            <ArtistLinks
-              className="truncate text-xs text-muted-foreground"
-              artists={track.artists}
-              fallback={track.artist}
-              trackTitle={track.title}
-            />
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="flex min-w-0 items-center gap-1.5">
+              <span className="truncate text-sm font-medium text-foreground">{track.title}</span>
+              <TrackSourceBadge track={track} />
+            </span>
+            <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+              {track.isExplicit && <ExplicitBadge className="size-[13px] text-[9px]" />}
+              <ArtistLinks
+                className="truncate text-xs text-muted-foreground"
+                artists={track.artists}
+                fallback={track.artist}
+                trackTitle={track.title}
+              />
+            </span>
           </span>
         )}
       </button>
 
       {!collapsed && (
-        <span
-          className={cn(
-            "mr-1 flex shrink-0 items-center transition-opacity",
-            // The stop marker stays visible unhovered — it is state, not an affordance.
-            isStopAfter
-              ? "opacity-100"
-              : "opacity-0 focus-within:opacity-100 group-hover/queue-item:opacity-100",
+        <span className="mr-1.5 flex shrink-0 items-center gap-0.5">
+          {track.duration && !isStopAfter && (
+            <span className="pr-1 text-[11px] tabular-nums text-muted-foreground/80 group-hover/queue-item:hidden">
+              {track.duration}
+            </span>
           )}
-        >
+          <span
+            className={cn(
+              "flex items-center",
+              isStopAfter
+                ? "flex"
+                : "hidden group-hover/queue-item:flex group-focus-within/queue-item:flex",
+            )}
+          >
           <Tooltip content={isStopAfter ? "Don't end queue here" : "End queue after this"}>
             <button
               type="button"
@@ -617,10 +646,11 @@ const QueueRow = memo(function QueueRow({
               className={cn(ICON_BUTTON, "hover:text-primary")}
               onClick={() => onRemove(absoluteIndex)}
             >
-              <TrashIcon size={15} aria-hidden="true" />
+              <TrashBin2Icon size={15} aria-hidden="true" />
               <span className="sr-only">{`Remove ${track.title} from queue`}</span>
             </button>
           </Tooltip>
+        </span>
         </span>
       )}
     </div>
@@ -715,7 +745,7 @@ function ShowMoreQueueButton({
   );
 }
 
-export function QueuePanel({ onClose, onOpenHistory }: QueuePanelProps) {
+export function QueuePanel({ onClose, onOpenHistory, queueOnly = false }: QueuePanelProps) {
   const panelRef = useRef<HTMLElement>(null);
   const draggedElementRef = useRef<HTMLElement | null>(null);
   const captureElementRef = useRef<HTMLElement | null>(null);
@@ -742,9 +772,9 @@ export function QueuePanel({ onClose, onOpenHistory }: QueuePanelProps) {
   dropTargetRef.current = dropTarget;
   const [isLightboxOpen, setIsLightboxOpen] = useState(false);
 
-  const collapsed = useQueuePanelCollapsed();
+  const collapsed = queueOnly ? false : useQueuePanelCollapsed();
   const uiState = usePlayerUIState();
-  const activeTab = uiState.rightPanelTab ?? "nowplaying";
+  const activeTab = queueOnly ? "queue" : (uiState.rightPanelTab ?? "nowplaying");
   const libraryState = useLibraryState();
   const navigateArtist = useArtistNavigation();
   const navigateAlbum = useAlbumNavigation();
@@ -779,6 +809,8 @@ export function QueuePanel({ onClose, onOpenHistory }: QueuePanelProps) {
 
   const { queue, queueIndex, manualQueueLength, stopAfterQueueIndex, queueWindowStart } =
     usePlayerSessionSelector(selectQueueSlice, queueSliceEqual);
+  const playbackOrderMode = usePlayerSessionSelector((s) => s?.playbackOrderMode ?? "in-order");
+  const shuffleEnabled = usePlayerSessionSelector((s) => s?.shuffleEnabled ?? false);
   // `stopAfterQueueIndex` comes off the session window-relative, like `queueIndex`; rebased once
   // here so every comparison against `entry.absoluteIndex` (already absolute) lines up.
   const stopAfterAbsoluteIndex = stopAfterQueueIndex === null
@@ -1116,23 +1148,30 @@ export function QueuePanel({ onClose, onOpenHistory }: QueuePanelProps) {
     const tickSweep = () => {
       if (synced && lyrics?.lines?.length && activeLyricIndex >= 0) {
         const lineUserOffset = getLyricsOffset(currentTrack?.id);
-        const effectiveTime = playerController.getCurrentTime() + lineUserOffset;
+        const autoIntro = lyrics.autoIntroOffsetSec ?? 0;
+        const effectiveTime = playerController.getCurrentTime() + autoIntro + lineUserOffset;
+        const activeLine = lyrics.lines[activeLyricIndex];
         const progress = getLineProgress(
           lyrics.lines,
           activeLyricIndex,
           effectiveTime,
           currentTrack?.durationSec,
         );
-        const multiplier = getDynamicVocalMultiplier(
-          lyrics.lines[activeLyricIndex],
-          lyrics.lines[activeLyricIndex + 1],
-          currentTrack?.durationSec,
-        );
-        const vocalProgress = Math.min(1, progress * multiplier);
+        const hasWordTimings = Boolean(activeLine?.words && activeLine.words.length > 0);
+        const vocalProgress = hasWordTimings
+          ? progress
+          : Math.min(
+            1,
+            progress * getDynamicVocalMultiplier(
+              activeLine,
+              lyrics.lines[activeLyricIndex + 1],
+              currentTrack?.durationSec,
+            ),
+          );
         const row = previewLineRefs.current[activeLyricIndex] || activePreviewNodeRef.current;
         if (row) {
           row.style.setProperty("--sweep", `${Math.round(vocalProgress * 100)}%`);
-          updateLineWordsSweep(row, vocalProgress);
+          updateLineWordsSweep(row, vocalProgress, hasWordTimings ? effectiveTime : undefined);
         }
 
         const count = lyrics.lines.length;
@@ -1407,6 +1446,7 @@ export function QueuePanel({ onClose, onOpenHistory }: QueuePanelProps) {
         onRemove={handleRemove}
         onStopAfter={handleStopAfter}
         onGenerateAfter={(index) => void handleGenerateAfter(index)}
+        onContextMenu={(e, itemTrack) => openTrackMenu(e, itemTrack)}
         onPointerDown={handleTrackPointerDown}
       />
     ));
@@ -1446,7 +1486,7 @@ export function QueuePanel({ onClose, onOpenHistory }: QueuePanelProps) {
           <div className="my-3 flex flex-col items-center">
             <span className="relative">
               <TrackArtwork
-                className="size-11 rounded-lg ring-1 ring-primary/60 object-cover"
+                className="size-11 rounded-lg object-cover"
                 size={44}
                 artworkUrl={currentTrack.artworkUrl}
                 iconSize={20}
@@ -1486,52 +1526,58 @@ export function QueuePanel({ onClose, onOpenHistory }: QueuePanelProps) {
         )}
         aria-label="Now Playing and Queue"
       >
-      {/* Top Header: Unified Right Sidebar Tabs */}
+      {/* Top Header: Unified Right Sidebar Tabs (or Queue-only in Fullscreen) */}
       <header className="flex shrink-0 items-center justify-between border-b border-border/40 bg-card px-3 py-2 z-10">
-        <div className="flex items-center gap-1" role="tablist" aria-label="Sidebar views">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "nowplaying"}
-            onClick={() => playerUIStore.setRightPanelTab("nowplaying")}
-            className={cn(
-              "relative px-2.5 py-1.5 text-xs sm:text-sm font-bold transition-colors focus-visible:outline-none cursor-pointer",
-              activeTab === "nowplaying"
-                ? "text-foreground after:absolute after:bottom-0 after:left-2 after:right-2 after:h-0.5 after:rounded-full after:bg-primary"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            Now playing
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "queue"}
-            onClick={() => playerUIStore.setRightPanelTab("queue")}
-            className={cn(
-              "relative px-2.5 py-1.5 text-xs sm:text-sm font-bold transition-colors focus-visible:outline-none cursor-pointer",
-              activeTab === "queue"
-                ? "text-foreground after:absolute after:bottom-0 after:left-2 after:right-2 after:h-0.5 after:rounded-full after:bg-primary"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
+        {queueOnly ? (
+          <span className="px-2 py-1 text-sm font-bold text-foreground">
             Queue
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "related"}
-            onClick={() => playerUIStore.setRightPanelTab("related")}
-            className={cn(
-              "relative px-2.5 py-1.5 text-xs sm:text-sm font-bold transition-colors focus-visible:outline-none cursor-pointer",
-              activeTab === "related"
-                ? "text-foreground after:absolute after:bottom-0 after:left-2 after:right-2 after:h-0.5 after:rounded-full after:bg-primary"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            Related
-          </button>
-        </div>
+          </span>
+        ) : (
+          <div className="flex items-center gap-1" role="tablist" aria-label="Sidebar views">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "nowplaying"}
+              onClick={() => playerUIStore.setRightPanelTab("nowplaying")}
+              className={cn(
+                "relative px-2.5 py-1.5 text-xs sm:text-sm font-bold transition-colors focus-visible:outline-none cursor-pointer",
+                activeTab === "nowplaying"
+                  ? "text-foreground after:absolute after:bottom-0 after:left-2 after:right-2 after:h-0.5 after:rounded-full after:bg-primary"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              Now playing
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "queue"}
+              onClick={() => playerUIStore.setRightPanelTab("queue")}
+              className={cn(
+                "relative px-2.5 py-1.5 text-xs sm:text-sm font-bold transition-colors focus-visible:outline-none cursor-pointer",
+                activeTab === "queue"
+                  ? "text-foreground after:absolute after:bottom-0 after:left-2 after:right-2 after:h-0.5 after:rounded-full after:bg-primary"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              Queue
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "related"}
+              onClick={() => playerUIStore.setRightPanelTab("related")}
+              className={cn(
+                "relative px-2.5 py-1.5 text-xs sm:text-sm font-bold transition-colors focus-visible:outline-none cursor-pointer",
+                activeTab === "related"
+                  ? "text-foreground after:absolute after:bottom-0 after:left-2 after:right-2 after:h-0.5 after:rounded-full after:bg-primary"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              Related
+            </button>
+          </div>
+        )}
         <div className="flex shrink-0 items-center gap-1">
           {activeTab === "nowplaying" && currentTrack && (
             <Tooltip side="bottom" content="More options">
@@ -1604,21 +1650,6 @@ export function QueuePanel({ onClose, onOpenHistory }: QueuePanelProps) {
                   </div>
                 </div>
                 <div className="flex items-center gap-1 shrink-0 pt-0.5">
-                  {/* Video button */}
-                  <Tooltip content="Watch video">
-                    <button
-                      type="button"
-                      onClick={() => playerUIStore.openVideoMode()}
-                      className="flex size-8 items-center justify-center rounded-full text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors cursor-pointer"
-                      aria-label="Watch video"
-                    >
-                      <svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <polygon points="23 7 16 12 23 17 23 7" fill="currentColor" stroke="none" />
-                        <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
-                      </svg>
-                    </button>
-                  </Tooltip>
-
                   {/* Share button */}
                   <Tooltip content="Share">
                     <button
@@ -1706,6 +1737,7 @@ export function QueuePanel({ onClose, onOpenHistory }: QueuePanelProps) {
                           key={item.globalIndex}
                           index={item.globalIndex}
                           text={item.line.text}
+                          words={item.line.words}
                           isActive={item.isCurrent}
                           size="preview"
                           forceAdlibLine={item.isAdlib}
@@ -1958,10 +1990,10 @@ export function QueuePanel({ onClose, onOpenHistory }: QueuePanelProps) {
       {/* ── Tab 2: Queue View (Spotify style) ── */}
       {activeTab === "queue" && (
         <div className="flex flex-1 flex-col overflow-y-auto">
-          {/* Action Toolbar for Queue */}
+          {/* Liner-style Queue Toolbar */}
           <div className="flex items-center justify-between px-3 py-2 border-b border-border/20">
             <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              <span>{upcomingCount === 0 ? "Nothing queued" : `${upcomingCount} songs`}</span>
+              <span>{upcomingCount === 0 ? "Nothing queued" : `${upcomingCount} ${upcomingCount === 1 ? "track" : "tracks"}`}</span>
               {remaining && (
                 <>
                   <ClockIcon size={11} aria-hidden="true" />
@@ -1970,52 +2002,75 @@ export function QueuePanel({ onClose, onOpenHistory }: QueuePanelProps) {
               )}
             </div>
 
-            {upcomingCount > 0 && (
-              <div className="flex items-center gap-1">
-                <Tooltip content="Shuffle what's next">
-                  <button
-                    type="button"
-                    className={ICON_BUTTON}
-                    onClick={() => playerController.shuffleUpcomingQueue()}
-                  >
-                    <ShuffleIcon size={15} aria-hidden="true" />
-                  </button>
-                </Tooltip>
-                <Tooltip content="Shuffle all">
-                  <button
-                    type="button"
-                    className={ICON_BUTTON}
-                    onClick={() => playerController.shuffleEntirePlaylist()}
-                  >
+            <div className="flex items-center gap-1">
+              <Tooltip content={shuffleEnabled ? "Shuffle on (click to toggle)" : "Shuffle upcoming"}>
+                <button
+                  type="button"
+                  className={cn(ICON_BUTTON, shuffleEnabled && "text-primary")}
+                  onClick={() => {
+                    if (shuffleEnabled) playerController.setShuffleEnabled(false);
+                    else if (upcomingCount > 0) playerController.shuffleUpcomingQueue();
+                  }}
+                >
+                  {shuffleEnabled ? (
                     <ShuffleActiveIcon size={15} aria-hidden="true" />
-                  </button>
-                </Tooltip>
-                <Tooltip content="Save as playlist">
-                  <button
-                    type="button"
-                    className={cn(ICON_BUTTON, saveState === "saved" && "text-primary")}
-                    onClick={() => setSaveDraft((draft) => (draft === null ? "My queue" : null))}
-                  >
-                    {saveState === "saving" ? (
-                      <Loader variant="spinner" size={14} />
-                    ) : saveState === "saved" ? (
-                      <CheckIcon size={15} aria-hidden="true" />
-                    ) : (
-                      <PlaylistAddIcon size={15} aria-hidden="true" />
-                    )}
-                  </button>
-                </Tooltip>
-                <Tooltip content="Clear queue">
-                  <button
-                    type="button"
-                    className={cn(ICON_BUTTON, "hover:text-primary")}
-                    onClick={() => playerController.clearUpcomingQueue()}
-                  >
-                    <TrashIcon size={15} aria-hidden="true" />
-                  </button>
-                </Tooltip>
-              </div>
-            )}
+                  ) : (
+                    <ShuffleIcon size={15} aria-hidden="true" />
+                  )}
+                </button>
+              </Tooltip>
+              <Tooltip
+                content={
+                  playbackOrderMode === "repeat-one"
+                    ? "Repeat one"
+                    : playbackOrderMode === "repeat-all"
+                      ? "Repeat all"
+                      : "Repeat off"
+                }
+              >
+                <button
+                  type="button"
+                  className={cn(ICON_BUTTON, playbackOrderMode !== "in-order" && "text-primary")}
+                  onClick={() => playerController.cyclePlaybackOrderMode()}
+                >
+                  {playbackOrderMode === "repeat-one" ? (
+                    <RepeatOneIcon size={15} aria-hidden="true" />
+                  ) : playbackOrderMode === "repeat-all" ? (
+                    <RepeatActiveIcon size={15} aria-hidden="true" />
+                  ) : (
+                    <RepeatIcon size={15} aria-hidden="true" />
+                  )}
+                </button>
+              </Tooltip>
+              {upcomingCount > 0 && (
+                <>
+                  <Tooltip content="Save as playlist">
+                    <button
+                      type="button"
+                      className={cn(ICON_BUTTON, saveState === "saved" && "text-primary")}
+                      onClick={() => setSaveDraft((draft) => (draft === null ? "My queue" : null))}
+                    >
+                      {saveState === "saving" ? (
+                        <Loader variant="spinner" size={14} />
+                      ) : saveState === "saved" ? (
+                        <CheckIcon size={15} aria-hidden="true" />
+                      ) : (
+                        <PlaylistAddIcon size={15} aria-hidden="true" />
+                      )}
+                    </button>
+                  </Tooltip>
+                  <Tooltip content="Clear queue">
+                    <button
+                      type="button"
+                      className={cn(ICON_BUTTON, "hover:text-primary")}
+                      onClick={() => playerController.clearUpcomingQueue()}
+                    >
+                      <TrashBin2Icon size={15} aria-hidden="true" />
+                    </button>
+                  </Tooltip>
+                </>
+              )}
+            </div>
           </div>
 
           {/* Save queue draft modal */}
@@ -2059,12 +2114,13 @@ export function QueuePanel({ onClose, onOpenHistory }: QueuePanelProps) {
 
           {/* Pinned Current Track */}
           {currentTrack && (
-            <div className="mx-3 my-2 flex shrink-0 items-center gap-3 rounded-xl bg-primary/10 p-2.5 border border-primary/20">
+            <div className="mx-3 my-2 flex shrink-0 items-center gap-3 rounded-xl bg-white/[0.05] p-2.5">
               <span className="relative shrink-0">
                 <TrackArtwork
-                  className="size-10 rounded-lg ring-1 ring-primary/40 object-cover"
+                  className="size-10 rounded-lg object-cover"
                   size={40}
-                  artworkUrl={currentTrack.artworkUrl}
+                  preferProxy
+                  artworkUrl={currentTrack.artworkUrl || (currentTrack.id ? getVideoArtworkFallback(currentTrack.id) : undefined)}
                   iconSize={18}
                 />
                 {isPlaying && (
@@ -2079,19 +2135,25 @@ export function QueuePanel({ onClose, onOpenHistory }: QueuePanelProps) {
                   </span>
                 )}
               </span>
-              <div className="flex min-w-0 flex-col">
+              <div className="flex min-w-0 flex-1 flex-col">
                 <span className="text-[10px] font-semibold uppercase tracking-wider text-primary">
                   {isPlaying ? "Now playing" : "Paused"}
                 </span>
-                <span className="truncate text-sm font-semibold text-foreground">
-                  {currentTrack.title}
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="truncate text-sm font-semibold text-foreground">
+                    {currentTrack.title}
+                  </span>
+                  <TrackSourceBadge track={currentTrack} />
                 </span>
-                <ArtistLinks
-                  className="truncate text-xs text-muted-foreground"
-                  artists={currentTrack.artists}
-                  fallback={currentTrack.artist}
-                  trackTitle={currentTrack.title}
-                />
+                <span className="flex min-w-0 items-center gap-1.5">
+                  {currentTrack.isExplicit && <ExplicitBadge className="size-[13px] text-[9px]" />}
+                  <ArtistLinks
+                    className="truncate text-xs text-muted-foreground"
+                    artists={currentTrack.artists}
+                    fallback={currentTrack.artist}
+                    trackTitle={currentTrack.title}
+                  />
+                </span>
               </div>
             </div>
           )}
@@ -2111,7 +2173,7 @@ export function QueuePanel({ onClose, onOpenHistory }: QueuePanelProps) {
               )}
               {automatic.length > 0 && (
                 <>
-                  {manual.length > 0 && sectionLabel("Up next", automatic.length)}
+                  {sectionLabel("Up next", automatic.length)}
                   {renderRows(automatic.slice(0, visibleAutomaticCount))}
                   {automatic.length > visibleAutomaticCount && (
                     <ShowMoreQueueButton
@@ -2164,7 +2226,8 @@ export function QueuePanel({ onClose, onOpenHistory }: QueuePanelProps) {
                         <TrackArtwork
                           className="size-full object-cover"
                           size={36}
-                          artworkUrl={track.artworkUrl}
+                          preferProxy
+                          artworkUrl={track.artworkUrl || (track.id ? getVideoArtworkFallback(track.id) : undefined)}
                           iconSize={16}
                         />
                         <span className="absolute inset-0 grid place-items-center bg-black/40 opacity-0 transition-opacity group-hover:opacity-100">
@@ -2172,11 +2235,15 @@ export function QueuePanel({ onClose, onOpenHistory }: QueuePanelProps) {
                         </span>
                       </div>
                       <div className="flex min-w-0 flex-1 flex-col">
-                        <span className="truncate text-xs font-semibold text-foreground group-hover:text-primary transition-colors">
-                          {track.title}
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <span className="truncate text-xs font-semibold text-foreground group-hover:text-primary transition-colors">
+                            {track.title}
+                          </span>
+                          <TrackSourceBadge track={track} />
                         </span>
-                        <span className="truncate text-[11px] text-muted-foreground">
-                          {track.artist}
+                        <span className="flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground">
+                          {track.isExplicit && <ExplicitBadge className="size-[12px] text-[8px]" />}
+                          <span className="truncate">{track.artist}</span>
                         </span>
                       </div>
                     </button>
