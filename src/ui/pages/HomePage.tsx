@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { cn } from "@/lib/utils";
 import type { Album, Artist, BrowseShelf, Playlist, Track } from "../../datasource/types";
 import type { LibraryController, LibraryState } from "../../player/LibraryController";
 import { type PlayerControllerActions, shallowEqual, usePlayerSelector } from "../../player/playerStore";
 import type { SearchController } from "../../player/SearchController";
 import type { HomeDestinationHandlers } from "../components/HomeDestinations";
+import { PlaylistArtwork } from "../components/PlaylistArtwork";
 import { TrackArtwork } from "../components/TrackArtwork";
 import { usePlaylistContextMenu } from "../components/PlaylistContextMenu";
 import { useTrackContextMenu } from "../components/TrackContextMenu";
@@ -25,6 +26,8 @@ import {
   buildPersonalizedWave,
   getCachedWaveTracks,
 } from "../../player/myWaveEngine";
+import { getLocalPlaylistItems, subscribeToLocalPlaylists } from "../../player/localPlaylists";
+import { type PlayHistoryEntry, usePlayHistory } from "../../player/playHistory";
 import { useT } from "../settings/i18n";
 
 interface PinnedSectionSpec {
@@ -98,33 +101,102 @@ const PINNED_SECTIONS: PinnedSectionSpec[] = [
   },
 ];
 
-const HOME_SHELVES_STORAGE_KEY = "opentune_home_shelves_v1";
+const HOME_SHELVES_STORAGE_KEY = "opentune_home_shelves_v2";
 
-function loadPersistedHomeShelves(): BrowseShelf[] | null {
+interface PersistedHomeShelves {
+  shelves: BrowseShelf[];
+  tasteSeedKey?: string;
+}
+
+function loadPersistedHomeShelves(): PersistedHomeShelves | null {
   if (typeof localStorage === "undefined") return null;
   try {
     const raw = localStorage.getItem(HOME_SHELVES_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed?.shelves) && parsed.shelves.length > 0) {
-      return parsed.shelves as BrowseShelf[];
+      return {
+        shelves: parsed.shelves as BrowseShelf[],
+        tasteSeedKey: typeof parsed?.tasteSeedKey === "string" ? parsed.tasteSeedKey : undefined,
+      };
     }
   } catch {}
   return null;
 }
 
-function persistHomeShelves(shelves: BrowseShelf[]): void {
+function persistHomeShelves(shelves: BrowseShelf[], tasteSeedKey: string): void {
   if (typeof localStorage === "undefined" || shelves.length === 0) return;
   try {
     localStorage.setItem(
       HOME_SHELVES_STORAGE_KEY,
-      JSON.stringify({ shelves, updatedAt: Date.now() }),
+      JSON.stringify({ shelves, tasteSeedKey, updatedAt: Date.now() }),
     );
   } catch {}
 }
 
-let cachedRealHomeShelves: BrowseShelf[] | null = loadPersistedHomeShelves();
+const persistedHomeCache = loadPersistedHomeShelves();
+let cachedRealHomeShelves: BrowseShelf[] | null = persistedHomeCache?.shelves ?? null;
+let cachedHomeTasteKey: string | undefined = persistedHomeCache?.tasteSeedKey;
 const cachedFallbackShelves = new Map<string, BrowseShelf>();
+
+interface ListeningTasteProfile {
+  topArtists: string[];
+  topArtistScores: Map<string, number>;
+  recentNonLocalTracks: Track[];
+  tasteSeedKey: string;
+}
+
+function extractPrimaryArtist(artist: string): string {
+  return artist.split(/,|&|\bfeat\.?\b|\bft\.?\b/i)[0]?.trim() ?? "";
+}
+
+function computeListeningProfile(
+  historyEntries: PlayHistoryEntry[],
+  libraryState: LibraryState,
+): ListeningTasteProfile {
+  const artistScores = new Map<string, { displayName: string; score: number }>();
+  const bumpArtist = (rawArtist: string | undefined, weight: number) => {
+    if (!rawArtist) return;
+    const clean = extractPrimaryArtist(rawArtist);
+    if (!clean || /^unknown artist$/i.test(clean) || /^various artists$/i.test(clean)) return;
+    const key = clean.toLowerCase();
+    const existing = artistScores.get(key);
+    if (existing) {
+      existing.score += weight;
+    } else {
+      artistScores.set(key, { displayName: clean, score: weight });
+    }
+  };
+
+  const historyTracks = historyEntries.map((entry) => entry.track);
+  const likedSongs = libraryState.library?.likedSongs ?? [];
+  const ytRecent = libraryState.library?.recentlyPlayed ?? [];
+  const followedArtists = libraryState.library?.artists ?? [];
+
+  historyTracks.slice(0, 60).forEach((t, idx) => bumpArtist(t.artist, Math.max(1.2, 4.2 - idx * 0.07)));
+  likedSongs.slice(0, 60).forEach((t, idx) => bumpArtist(t.artist, Math.max(1.0, 3.0 - idx * 0.04)));
+  ytRecent.slice(0, 40).forEach((t, idx) => bumpArtist(t.artist, Math.max(0.8, 2.4 - idx * 0.05)));
+  followedArtists.slice(0, 20).forEach((a) => bumpArtist(a.name, 3.6));
+
+  const rankedArtists = Array.from(artistScores.entries()).sort((a, b) => b[1].score - a[1].score);
+  const topArtists = rankedArtists.slice(0, 6).map(([, value]) => value.displayName);
+  const topArtistScores = new Map(rankedArtists.map(([key, value]) => [key, value.score]));
+
+  const recentNonLocalTracks: Track[] = [];
+  const seenTrackIds = new Set<string>();
+  for (const t of [...historyTracks, ...likedSongs, ...ytRecent]) {
+    if (!t?.id || t.source === "local" || seenTrackIds.has(t.id)) continue;
+    seenTrackIds.add(t.id);
+    recentNonLocalTracks.push(t);
+    if (recentNonLocalTracks.length >= 20) break;
+  }
+
+  const artistSeed = topArtists.slice(0, 4).map((a) => a.toLowerCase()).join(",");
+  const trackSeed = recentNonLocalTracks.slice(0, 4).map((t) => t.id).join(",");
+  const tasteSeedKey = `${artistSeed}|${trackSeed}|${likedSongs.length}|${followedArtists.length}`;
+
+  return { topArtists, topArtistScores, recentNonLocalTracks, tasteSeedKey };
+}
 
 interface HomePageProps {
   tabId: string;
@@ -189,17 +261,26 @@ function splitMixedShelves(rawShelves: BrowseShelf[]): BrowseShelf[] {
   return result;
 }
 
+const PERSONALIZED_SECTION_IDS = new Set([
+  "new-releases",
+  "albums-for-you",
+  "quick-picks",
+  "fresh-finds-old-favorites",
+]);
+
 function buildPinnedShelves(
   ytShelves: BrowseShelf[],
   libraryState: LibraryState,
   fallbackMap: Map<string, BrowseShelf>,
+  localPlaylists: Playlist[] = [],
+  preferPersonalized = false,
 ): { shelves: BrowseShelf[]; matchedIds: Set<string> } {
   const result: BrowseShelf[] = [];
   const matchedIds = new Set<string>();
   const usedYtIndices = new Set<number>();
 
   for (const section of PINNED_SECTIONS) {
-    // 1. Account Library (only render when signed in / user actually has saved items)
+    // 1. Account Library (include Liked Music, local custom playlists & remote playlists)
     if (section.id === "from-your-library") {
       const likedSongs = libraryState.library?.likedSongs ?? [];
       const userPlaylists = (libraryState.library?.playlists ?? []).filter(
@@ -215,9 +296,17 @@ function buildPinnedShelves(
         kind: "liked-songs",
       } : null;
 
-      const combinedPlaylists: Playlist[] = likedPlaylist
-        ? [likedPlaylist, ...userPlaylists.filter((p) => p.id !== "LM")]
-        : userPlaylists;
+      const combinedPlaylists: Playlist[] = [];
+      const seenPlaylistIds = new Set<string>();
+      for (const pl of [
+        ...(likedPlaylist ? [likedPlaylist] : []),
+        ...localPlaylists,
+        ...userPlaylists,
+      ]) {
+        if (!pl?.id || seenPlaylistIds.has(pl.id)) continue;
+        seenPlaylistIds.add(pl.id);
+        combinedPlaylists.push(pl);
+      }
 
       if (combinedPlaylists.length > 0 || userAlbums.length > 0 || likedSongs.length > 0) {
         result.push({
@@ -231,6 +320,16 @@ function buildPinnedShelves(
         matchedIds.add(section.id);
       }
       continue;
+    }
+
+    // 1b. Prefer personalized listening-based shelves when user has listening history
+    if (preferPersonalized && PERSONALIZED_SECTION_IDS.has(section.id)) {
+      const personalizedShelf = fallbackMap.get(section.id);
+      if (personalizedShelf) {
+        result.push({ ...personalizedShelf, title: section.title });
+        matchedIds.add(section.id);
+        continue;
+      }
     }
 
     // 2. Match from YouTube Music Home browse feed (from Innertube continuations)
@@ -322,6 +421,16 @@ export function HomePage({
 }: HomePageProps) {
   useTrackContextMenu();
   const t = useT();
+  const historyEntries = usePlayHistory();
+  const localPlaylists = useSyncExternalStore(
+    subscribeToLocalPlaylists,
+    getLocalPlaylistItems,
+    getLocalPlaylistItems,
+  );
+  const tasteProfile = useMemo(
+    () => computeListeningProfile(historyEntries, libraryState),
+    [historyEntries, libraryState],
+  );
   const [homeShelves, setHomeShelves] = useState<BrowseShelf[]>(() => cachedRealHomeShelves ?? []);
   const [isLoadingHomeShelves, setIsLoadingHomeShelves] = useState(
     () => !cachedRealHomeShelves || cachedRealHomeShelves.length === 0,
@@ -332,8 +441,21 @@ export function HomePage({
   // Invalidate cached home shelves on account change or sign out
   if (lastAccountRef.current !== libraryState.library?.account?.name) {
     cachedRealHomeShelves = null;
+    cachedHomeTasteKey = undefined;
     cachedFallbackShelves.clear();
     lastAccountRef.current = libraryState.library?.account?.name;
+  }
+
+  // Refresh personalized shelves cleanly when listening history / likes change (without clearing UI)
+  if (
+    cachedHomeTasteKey !== undefined &&
+    cachedHomeTasteKey !== tasteProfile.tasteSeedKey
+  ) {
+    cachedFallbackShelves.delete("new-releases");
+    cachedFallbackShelves.delete("albums-for-you");
+    cachedFallbackShelves.delete("quick-picks");
+    cachedFallbackShelves.delete("fresh-finds-old-favorites");
+    cachedHomeTasteKey = tasteProfile.tasteSeedKey;
   }
 
   useEffect(() => {
@@ -350,27 +472,35 @@ export function HomePage({
         if (!active) return;
 
         const ytShelves = homePage ? splitMixedShelves(homePage.shelves) : [];
+        const hasPersonalTaste =
+          tasteProfile.topArtists.length > 0 || tasteProfile.recentNonLocalTracks.length > 0;
 
         // Assemble primary pinned shelves
         const { shelves: initialPinned, matchedIds } = buildPinnedShelves(
           ytShelves,
           libraryState,
           cachedFallbackShelves,
+          localPlaylists,
+          hasPersonalTaste,
         );
 
         if (initialPinned.length > 0) {
           cachedRealHomeShelves = initialPinned;
-          persistHomeShelves(initialPinned);
+          cachedHomeTasteKey = tasteProfile.tasteSeedKey;
+          persistHomeShelves(initialPinned, tasteProfile.tasteSeedKey);
           setHomeShelves(initialPinned);
         }
 
-        // Asynchronously fetch any missing pinned sections so all appear in order
+        // Asynchronously fetch missing or personalized sections so recommendations adapt to real listening history
         const missingSections = PINNED_SECTIONS.filter(
-          (sec) => !matchedIds.has(sec.id) && !cachedFallbackShelves.has(sec.id),
+          (sec) =>
+            (hasPersonalTaste && PERSONALIZED_SECTION_IDS.has(sec.id) && !cachedFallbackShelves.has(sec.id)) ||
+            (!matchedIds.has(sec.id) && !cachedFallbackShelves.has(sec.id)),
         );
 
         if (missingSections.length > 0) {
           const topArtist =
+            tasteProfile.topArtists[0] ||
             libraryState.library?.likedSongs?.[0]?.artist ||
             libraryState.library?.recentlyPlayed?.[0]?.artist;
 
@@ -396,20 +526,22 @@ export function HomePage({
                   const subscribedArtistNames = new Set(
                     subscribedArtists.map((a) => a.name.trim().toLowerCase()),
                   );
-                  const recArtistNames = new Set(
-                    [
-                      ...(libraryState.library?.likedSongs ?? []).slice(0, 30).map((t) => t.artist.trim().toLowerCase()),
-                      ...(libraryState.library?.recentlyPlayed ?? []).slice(0, 30).map((t) => t.artist.trim().toLowerCase()),
-                    ].filter(Boolean),
-                  );
 
-                  if (subscribedArtists.length > 0) {
-                    const topSubs = subscribedArtists.slice(0, 5);
-                    const subQueries = topSubs.map((a) => `${a.name} new album`);
-                    const subSearchResults = await Promise.all(
-                      subQueries.map((q) => searchController.searchCategory(q, "album").catch(() => null)),
+                  // Fetch albums from top listened / followed artists so Top Albums mirrors actual listening taste
+                  const seedArtistsForReleases = Array.from(
+                    new Set([
+                      ...tasteProfile.topArtists.slice(0, 4),
+                      ...subscribedArtists.map((a) => a.name).slice(0, 3),
+                    ]),
+                  ).slice(0, 4);
+
+                  if (seedArtistsForReleases.length > 0) {
+                    const artistSearchResults = await Promise.all(
+                      seedArtistsForReleases.map((artistName) =>
+                        searchController.searchCategory(`${artistName} album`, "album").catch(() => null),
+                      ),
                     );
-                    for (const res of subSearchResults) {
+                    for (const res of artistSearchResults) {
                       if (res?.albums) candidateAlbums.push(...res.albums);
                     }
                   }
@@ -419,18 +551,28 @@ export function HomePage({
                   for (const alb of candidateAlbums) {
                     if (!alb?.id || seenIds.has(alb.id)) continue;
                     seenIds.add(alb.id);
-                    const artistLower = (alb.artist || "").trim().toLowerCase();
-                    let score = 0;
-                    if (subscribedArtistNames.has(artistLower)) {
-                      score = 2;
-                    } else if (recArtistNames.has(artistLower)) {
-                      score = 1;
+                    const artistLower = extractPrimaryArtist(alb.artist || "").toLowerCase();
+                    let score = tasteProfile.topArtistScores.get(artistLower) ?? 0;
+                    if (subscribedArtistNames.has((alb.artist || "").trim().toLowerCase())) {
+                      score += 3;
                     }
                     rankedAlbums.push({ album: alb, score });
                   }
 
                   rankedAlbums.sort((a, b) => b.score - a.score);
-                  const finalAlbums = rankedAlbums.map((r) => r.album).slice(0, 16);
+                  const perArtistCount = new Map<string, number>();
+                  const diversifiedAlbums: Album[] = [];
+                  for (const item of rankedAlbums) {
+                    const artistKey = extractPrimaryArtist(item.album.artist || "").toLowerCase() || item.album.id;
+                    const count = perArtistCount.get(artistKey) ?? 0;
+                    if (count >= 3 && diversifiedAlbums.length < 10) continue;
+                    perArtistCount.set(artistKey, count + 1);
+                    diversifiedAlbums.push(item.album);
+                    if (diversifiedAlbums.length >= 16) break;
+                  }
+                  const finalAlbums = diversifiedAlbums.length > 0
+                    ? diversifiedAlbums
+                    : rankedAlbums.map((r) => r.album).slice(0, 16);
 
                   if (finalAlbums.length > 0) {
                     return {
@@ -521,31 +663,95 @@ export function HomePage({
                 }
 
                 if (sec.id === "quick-picks") {
-                  const userTracks = [
-                    ...(libraryState.library?.likedSongs ?? []).slice(0, 16),
-                    ...(libraryState.library?.recentlyPlayed ?? []).slice(0, 16),
+                  const seedTracks = tasteProfile.recentNonLocalTracks.slice(0, 3);
+                  const topArtistsForPicks = tasteProfile.topArtists.slice(0, 2);
+                  const [relatedLists, artistSongResults] = await Promise.all([
+                    Promise.all(
+                      seedTracks.map((seed) =>
+                        libraryController.getRelated(seed).catch(() => [] as BrowseShelf[]),
+                      ),
+                    ),
+                    Promise.all(
+                      topArtistsForPicks.map((artistName) =>
+                        searchController.searchCategory(`${artistName} songs`, "song").catch(() => null),
+                      ),
+                    ),
+                  ]);
+
+                  const pool: Track[] = [
+                    ...relatedLists.flat().flatMap((shelf) => shelf.tracks ?? []),
+                    ...artistSongResults.flatMap((res) => res?.tracks ?? []),
+                    ...tasteProfile.recentNonLocalTracks,
                   ];
-                  if (userTracks.length > 0) {
-                    const seen = new Set<string>();
-                    const uniqueUserTracks = userTracks.filter((t) => {
-                      if (seen.has(t.id)) return false;
-                      seen.add(t.id);
-                      return true;
-                    });
-                    if (uniqueUserTracks.length >= 6) {
-                      return {
-                        sec,
-                        shelf: {
-                          title: sec.title,
-                          tracks: uniqueUserTracks.slice(0, 24),
-                          albums: [],
-                          playlists: [],
-                          artists: [],
-                          links: [],
-                        },
-                      };
+                  const seen = new Set<string>();
+                  const personalizedPicks: Track[] = [];
+                  for (const t of pool) {
+                    if (!isCleanMusicTrack(t) || seen.has(t.id)) continue;
+                    seen.add(t.id);
+                    personalizedPicks.push(t);
+                    if (personalizedPicks.length >= 27) break;
+                  }
+                  if (personalizedPicks.length >= 6) {
+                    return {
+                      sec,
+                      shelf: {
+                        title: sec.title,
+                        tracks: personalizedPicks,
+                        albums: [],
+                        playlists: [],
+                        artists: [],
+                        links: [],
+                      },
+                    };
+                  }
+                }
+
+                if (sec.id === "albums-for-you" && tasteProfile.topArtists.length > 0) {
+                  const albumArtists = tasteProfile.topArtists.slice(0, 4);
+                  const albumResults = await Promise.all(
+                    albumArtists.map((artistName) =>
+                      searchController.searchCategory(`${artistName} album`, "album").catch(() => null),
+                    ),
+                  );
+                  const lists = albumResults.map((r) => r?.albums ?? []).filter((l) => l.length > 0);
+                  const interleaved: Album[] = [];
+                  const seenAlbumIds = new Set<string>();
+                  for (let round = 0; round < 5 && interleaved.length < 16; round++) {
+                    for (const list of lists) {
+                      const alb = list[round];
+                      if (!alb?.id || seenAlbumIds.has(alb.id)) continue;
+                      seenAlbumIds.add(alb.id);
+                      interleaved.push(alb);
+                      if (interleaved.length >= 16) break;
                     }
                   }
+                  if (interleaved.length > 0) {
+                    return {
+                      sec,
+                      shelf: {
+                        title: sec.title,
+                        tracks: [],
+                        albums: interleaved,
+                        playlists: [],
+                        artists: [],
+                        links: [],
+                      },
+                    };
+                  }
+                }
+
+                if (sec.id === "fresh-finds-old-favorites" && tasteProfile.recentNonLocalTracks.length >= 4) {
+                  return {
+                    sec,
+                    shelf: {
+                      title: sec.title,
+                      tracks: tasteProfile.recentNonLocalTracks.slice(0, 18),
+                      albums: [],
+                      playlists: [],
+                      artists: [],
+                      links: [],
+                    },
+                  };
                 }
 
                 if (!sec.fallbackQuery) return null;
@@ -598,10 +804,13 @@ export function HomePage({
                 ytShelves,
                 libraryState,
                 cachedFallbackShelves,
+                localPlaylists,
+                hasPersonalTaste,
               );
               if (completePinned.length > 0) {
                 cachedRealHomeShelves = completePinned;
-                persistHomeShelves(completePinned);
+                cachedHomeTasteKey = tasteProfile.tasteSeedKey;
+                persistHomeShelves(completePinned, tasteProfile.tasteSeedKey);
                 setHomeShelves(completePinned);
               }
             }
@@ -629,11 +838,14 @@ export function HomePage({
         updatedYtShelves,
         libraryState,
         cachedFallbackShelves,
+        localPlaylists,
+        tasteProfile.topArtists.length > 0 || tasteProfile.recentNonLocalTracks.length > 0,
       );
 
       if (completePinned.length > 0) {
         cachedRealHomeShelves = completePinned;
-        persistHomeShelves(completePinned);
+        cachedHomeTasteKey = tasteProfile.tasteSeedKey;
+        persistHomeShelves(completePinned, tasteProfile.tasteSeedKey);
         setHomeShelves(completePinned);
       }
     });
@@ -647,6 +859,8 @@ export function HomePage({
     searchController,
     libraryState.status,
     libraryState.library?.account?.name,
+    tasteProfile.tasteSeedKey,
+    localPlaylists,
   ]);
 
   return (
@@ -655,6 +869,7 @@ export function HomePage({
         <HomeFeaturedLayout
           shelves={homeShelves}
           libraryState={libraryState}
+          historyEntries={historyEntries}
           libraryController={libraryController}
           searchController={searchController}
           playerController={playerController}
@@ -715,6 +930,7 @@ export function HomePage({
 }
 
 function PremiumSquareCard({
+  playlist,
   artworkUrl,
   title,
   subtitle,
@@ -726,6 +942,7 @@ function PremiumSquareCard({
   onContextMenu,
   sizeClass = "w-36 sm:w-40",
 }: {
+  playlist?: Playlist;
   artworkUrl?: string;
   title: string;
   subtitle?: string;
@@ -737,7 +954,7 @@ function PremiumSquareCard({
   onContextMenu?: (e: React.MouseEvent<HTMLDivElement>) => void;
   sizeClass?: string;
 }) {
-  const needsRelease = resolveReleaseCover && (!artworkUrl || isVideoThumbnailUrl(artworkUrl));
+  const needsRelease = !playlist && resolveReleaseCover && (!artworkUrl || isVideoThumbnailUrl(artworkUrl));
   const releaseCover = useSpotifyTrackCover(
     needsRelease ? title : undefined,
     needsRelease ? subtitle : undefined,
@@ -753,13 +970,21 @@ function PremiumSquareCard({
       className={cn("group flex shrink-0 flex-col cursor-pointer select-none", sizeClass)}
     >
       <div className="relative aspect-square w-full overflow-hidden rounded-[14px] bg-white/[0.04] shadow-md transition-all duration-300 group-hover:shadow-xl">
-        <TrackArtwork
-          artworkUrl={displayArtwork}
-          size={220}
-          preferProxy
-          className="size-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.04]"
-          iconSize={40}
-        />
+        {playlist ? (
+          <PlaylistArtwork
+            playlist={playlist}
+            size={220}
+            className="size-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.04]"
+          />
+        ) : (
+          <TrackArtwork
+            artworkUrl={displayArtwork}
+            size={220}
+            preferProxy
+            className="size-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.04]"
+            iconSize={40}
+          />
+        )}
         <div
           className={cn(
             "absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent transition-opacity duration-200",
@@ -813,6 +1038,7 @@ function AccentHeading({ text }: { text: string }) {
 function HomeFeaturedLayout({
   shelves,
   libraryState,
+  historyEntries,
   libraryController,
   searchController,
   playerController,
@@ -825,6 +1051,7 @@ function HomeFeaturedLayout({
 }: {
   shelves: BrowseShelf[];
   libraryState: LibraryState;
+  historyEntries: PlayHistoryEntry[];
   libraryController: LibraryController;
   searchController: SearchController;
   playerController: PlayerControllerActions;
@@ -886,6 +1113,8 @@ function HomeFeaturedLayout({
     shelves,
     libraryController,
     searchController,
+    historyEntries[0]?.track.id,
+    historyEntries.length,
     libraryState.library?.likedSongs?.length,
     libraryState.library?.artists?.length,
   ]);
@@ -926,21 +1155,22 @@ function HomeFeaturedLayout({
   const safeQpPage = Math.min(quickPicksPage, totalQpPages - 1);
   const visibleQuickPicks = quickPicksTracks.slice(safeQpPage * 9, safeQpPage * 9 + 9);
 
-  // 3. Jump back in: horizontal square cards (recently played / listen again)
+  // 3. Jump back in: horizontal square cards (real play history + listen again)
   const jumpBackInTracks = useMemo(() => {
-    const recent = libraryState.library?.recentlyPlayed ?? [];
+    const localRecent = historyEntries.map((entry) => entry.track);
+    const ytRecent = libraryState.library?.recentlyPlayed ?? [];
     const fresh = shelves.find((s) => /fresh finds|listen again/i.test(s.title))?.tracks ?? [];
     const liked = libraryState.library?.likedSongs ?? [];
     const seen = new Set<string>();
     const out: Track[] = [];
-    for (const t of [...recent, ...waveTracks, ...fresh, ...liked]) {
+    for (const t of [...localRecent, ...ytRecent, ...waveTracks, ...fresh, ...liked]) {
       if (!isCleanMusicTrack(t) || seen.has(t.id)) continue;
       seen.add(t.id);
       out.push(t);
       if (out.length >= 16) break;
     }
     return out;
-  }, [libraryState.library?.recentlyPlayed, libraryState.library?.likedSongs, shelves, waveTracks]);
+  }, [historyEntries, libraryState.library?.recentlyPlayed, libraryState.library?.likedSongs, shelves, waveTracks]);
 
   // 4. Albums for you
   const albumsForYou = useMemo(() => {
@@ -1305,6 +1535,7 @@ function HomeFeaturedLayout({
             {libraryShelf.playlists.map((playlist) => (
               <PremiumSquareCard
                 key={`pl:${playlist.id}`}
+                playlist={playlist}
                 artworkUrl={playlist.artworkUrl}
                 title={playlist.title}
                 subtitle={playlist.owner || "Playlist"}

@@ -14,6 +14,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { Tooltip } from "@/components/motion/tooltip";
 import { logInternalError, logInternalWarn } from "../../internal/logging";
 import { getAppSetting, setAppSetting } from "../../internal/appSettings";
+import { MAX_PINNED_PLAYLISTS, togglePinPlaylist, usePinnedPlaylistIds } from "../settings/pinnedPlaylists";
 import { SelectionBar } from "../components/SelectionBar";
 import { useTrackSelection } from "../hooks/useTrackSelection";
 import { queueDownloads, useOfflineState } from "../../player/offlineStore";
@@ -265,6 +266,11 @@ export function PlaylistView({ playlist, playerController, libraryController, on
   const [sharingStatus, setSharingStatus] = useState<string | null>(null);
   const [isSavingToLibrary, setIsSavingToLibrary] = useState(false);
   const isSharedPlaylistView = Boolean(playlist?.id?.startsWith("shared-playlist:"));
+  const pinnedIds = usePinnedPlaylistIds();
+  const isPinnedToProfile = Boolean(
+    playlist && pinnedIds.some((id) => id.replace(/^VL/, "") === playlist.id.replace(/^VL/, "")),
+  );
+  const [pinFeedback, setPinFeedback] = useState<string | null>(null);
 
   const [privacy, setPrivacy] = useState<"private" | "public">(() => getInitialPlaylistPrivacy(playlist));
   const [customArtworkOverride, setCustomArtworkOverride] = useState<string | null>(() =>
@@ -1088,6 +1094,54 @@ export function PlaylistView({ playlist, playerController, libraryController, on
                   )}
                 </button>
               </Tooltip>
+
+              {!isSharedPlaylistView && (
+                <Tooltip
+                  content={
+                    pinFeedback
+                      ? pinFeedback
+                      : isPinnedToProfile
+                        ? "Pinned to profile (click to unpin)"
+                        : "Pin to profile"
+                  }
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!playlist) return;
+                      const res = togglePinPlaylist(playlist.id);
+                      if (res.limitReached) {
+                        setPinFeedback(`Max ${MAX_PINNED_PLAYLISTS} pinned`);
+                      } else {
+                        setPinFeedback(res.pinned ? "Pinned to profile!" : "Unpinned");
+                      }
+                      window.setTimeout(() => setPinFeedback(null), 2500);
+                    }}
+                    aria-label={isPinnedToProfile ? "Unpin playlist from profile" : "Pin playlist to profile"}
+                    className={cn(
+                      "flex size-11 items-center justify-center rounded-full transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      isPinnedToProfile
+                        ? "bg-primary/15 text-primary ring-1 ring-primary/40 hover:bg-primary/25"
+                        : "bg-card text-foreground hover:bg-muted hover:text-primary",
+                    )}
+                  >
+                    <svg
+                      width={18}
+                      height={18}
+                      viewBox="0 0 24 24"
+                      fill={isPinnedToProfile ? "currentColor" : "none"}
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M12 17v5" />
+                      <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
+                    </svg>
+                  </button>
+                </Tooltip>
+              )}
 
               {canSharePlaylist && (
                 <Tooltip content={sharingStatus || (isShareCopied ? "Link copied!" : "Share playlist")}>

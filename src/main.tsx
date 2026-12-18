@@ -24,6 +24,7 @@ import { hydrateMediaSessionSettings } from "./ui/settings/mediaSession";
 import { hydrateAudioQualitySettings } from "./internal/audioQuality";
 import { hydrateAudioEngineMode } from "./ui/settings/audioEngine";
 import { hydrateHiddenPlaylists } from "./ui/settings/hiddenPlaylists";
+import { hydratePinnedPlaylists } from "./ui/settings/pinnedPlaylists";
 import { hydrateOutputDevice } from "./ui/settings/audioOutputDevice";
 import { hydrateUserStatus } from "./lib/userStatus";
 import { hydrateYouTubeAccountSettings } from "./ui/settings/youtubeAccount";
@@ -239,6 +240,7 @@ void Promise.all([
   hydrateAudioQualitySettings(),
   hydrateAudioEngineMode(),
   hydrateHiddenPlaylists(),
+  hydratePinnedPlaylists(),
   // Same reason: a fresh Rust process opens the OS default device until told otherwise.
   hydrateOutputDevice(),
   hydrateYouTubeAccountSettings(),

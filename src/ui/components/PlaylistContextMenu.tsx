@@ -17,6 +17,7 @@ import { shuffleTracks } from "../../player/shuffleTracks";
 import { isLocalFilesOnlyPlaylist, isLocalPlaylist, isShareableTrack, LOCAL_IMAGE_PREFIX, refreshLocalPlaylists } from "../../player/localPlaylists";
 import { exportPlaylist } from "../../player/playlistTransfer";
 import { hidePlaylist, unhidePlaylist, useHiddenPlaylistIds } from "../settings/hiddenPlaylists";
+import { MAX_PINNED_PLAYLISTS, togglePinPlaylist, usePinnedPlaylistIds } from "../settings/pinnedPlaylists";
 import {
   PlaylistContext,
   type PlaylistContextMenuValue,
@@ -155,6 +156,20 @@ export function PlaylistContextMenuProvider({
   };
 
   const hiddenPlaylistIds = useHiddenPlaylistIds();
+  const pinnedPlaylistIds = usePinnedPlaylistIds();
+  const isPinnedPlaylist = Boolean(
+    playlist && pinnedPlaylistIds.some((id) => id.replace(/^VL/, "") === playlist.id.replace(/^VL/, "")),
+  );
+  const togglePinnedPlaylist = () => {
+    if (!playlist) return;
+    const res = togglePinPlaylist(playlist.id);
+    setPosition(null);
+    if (res.limitReached) {
+      showToast(`You can pin up to ${MAX_PINNED_PLAYLISTS} playlists.`);
+      return;
+    }
+    showToast(res.pinned ? `Pinned "${playlist.title}" to profile` : `Unpinned "${playlist.title}"`);
+  };
   const isHiddenPlaylist = Boolean(playlist && hiddenPlaylistIds.includes(playlist.id));
   const toggleHiddenPlaylist = () => {
     if (!playlist) return;
@@ -500,6 +515,20 @@ export function PlaylistContextMenuProvider({
               type="button"
               role="menuitem"
               className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm text-foreground transition-colors hover:bg-card disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              onClick={togglePinnedPlaylist}
+            >
+              <svg width={18} height={18} viewBox="0 0 24 24" fill={isPinnedPlaylist ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M12 17v5" />
+                <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
+              </svg>
+              <span>{isPinnedPlaylist ? "Unpin from profile" : "Pin to profile"}</span>
+            </button>
+          )}
+          {playlist && (
+            <button
+              type="button"
+              role="menuitem"
+              className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm text-foreground transition-colors hover:bg-card disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               onClick={toggleHiddenPlaylist}
             >
               {isHiddenPlaylist ? <EyeIcon size={18} /> : <EyeClosedIcon size={18} />}
@@ -567,6 +596,20 @@ export function PlaylistContextMenuProvider({
             >
               <RefreshIcon size={18} />
               <span>Refresh from folder</span>
+            </button>
+          )}
+          {playlist && (
+            <button
+              type="button"
+              role="menuitem"
+              className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm text-foreground transition-colors hover:bg-card disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              onClick={togglePinnedPlaylist}
+            >
+              <svg width={18} height={18} viewBox="0 0 24 24" fill={isPinnedPlaylist ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M12 17v5" />
+                <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
+              </svg>
+              <span>{isPinnedPlaylist ? "Unpin from profile" : "Pin to profile"}</span>
             </button>
           )}
           {playlist && (

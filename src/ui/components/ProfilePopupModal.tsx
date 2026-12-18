@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { cn } from "@/lib/utils";
 import {
@@ -40,6 +40,13 @@ import type { Album, Artist, Playlist, Track } from "../../datasource/types";
 import { PlaylistArtwork } from "./PlaylistArtwork";
 import { TrackArtwork } from "./TrackArtwork";
 import { UserStatusBadge, UserStatusMenu } from "./UserStatusBadge";
+import { getLocalPlaylistItems, subscribeToLocalPlaylists } from "../../player/localPlaylists";
+import {
+  MAX_PINNED_PLAYLISTS,
+  togglePinPlaylist,
+  unpinPlaylist,
+  usePinnedPlaylistIds,
+} from "../settings/pinnedPlaylists";
 
 export type ProfileModuleId =
   | "recent"
@@ -263,6 +270,14 @@ export function ProfilePopupModal({
   const [confirmRemoveFriend, setConfirmRemoveFriend] = useState(false);
   const [userStatus, setUserStatus] = useUserStatus();
   const [isStatusMenuOpen, setIsStatusMenuOpen] = useState(false);
+  const [isPickingPinned, setIsPickingPinned] = useState(false);
+  const [pinError, setPinError] = useState<string | null>(null);
+  const pinnedIds = usePinnedPlaylistIds();
+  const localPlaylists = useSyncExternalStore(
+    subscribeToLocalPlaylists,
+    getLocalPlaylistItems,
+    getLocalPlaylistItems,
+  );
   const statusPickerRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -270,6 +285,8 @@ export function ProfilePopupModal({
     setConfirmRemoveFriend(false);
     setIsEditing(false);
     setIsStatusMenuOpen(false);
+    setIsPickingPinned(false);
+    setPinError(null);
   }, [isOpen, viewedProfile?.handle, viewedProfile?.id]);
 
   useEffect(() => {
@@ -502,7 +519,36 @@ export function ProfilePopupModal({
     };
   }, [playerState.history, libraryState.library?.recentlyPlayed, libraryState.library?.likedSongs]);
 
-  const playlists = (libraryState.library?.playlists ?? []).slice(0, 4);
+  const availablePlaylists = useMemo<Playlist[]>(() => {
+    const liked: Playlist = libraryState.library?.likedSongsPlaylist ?? {
+      id: "LM",
+      title: "Liked Songs",
+      owner: "You",
+      kind: "liked-songs",
+    };
+    const remote = (libraryState.library?.playlists ?? []).filter(
+      (p) => p.id !== "SE" && !p.id.startsWith("MPSP") && p.id !== "LM" && p.kind !== "liked-songs",
+    );
+    const seen = new Set<string>();
+    const out: Playlist[] = [];
+    for (const pl of [liked, ...localPlaylists, ...remote]) {
+      const norm = pl.id.replace(/^VL/, "");
+      if (!pl.id || seen.has(norm)) continue;
+      seen.add(norm);
+      out.push(pl);
+    }
+    return out;
+  }, [localPlaylists, libraryState.library?.playlists, libraryState.library?.likedSongsPlaylist]);
+
+  const playlists = useMemo(() => {
+    const out: Playlist[] = [];
+    for (const pinnedId of pinnedIds) {
+      const norm = pinnedId.replace(/^VL/, "");
+      const match = availablePlaylists.find((p) => p.id.replace(/^VL/, "") === norm);
+      if (match) out.push(match);
+    }
+    return out.slice(0, MAX_PINNED_PLAYLISTS);
+  }, [pinnedIds, availablePlaylists]);
   const albums = (libraryState.library?.albums ?? []).slice(0, 4);
 
   const moveModule = (id: ProfileModuleId, target: "visible" | "hidden", targetIndex?: number) => {
@@ -786,22 +832,59 @@ export function ProfilePopupModal({
 
         {id === "pinned-playlists" && (
           <>
-            <div className="text-xs font-semibold text-foreground">Pinned playlists</div>
+            <div className="flex items-center justify-between gap-2 pr-10">
+              <div className="flex items-baseline gap-1.5">
+                <span className="text-xs font-semibold text-foreground">Pinned playlists</span>
+                {playlists.length > 0 && (
+                  <span className="text-[11px] text-muted-foreground tabular-nums">
+                    {playlists.length}/{MAX_PINNED_PLAYLISTS}
+                  </span>
+                )}
+              </div>
+              {playlists.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPinError(null);
+                    setIsPickingPinned(true);
+                  }}
+                  className="rounded-full bg-white/[0.06] px-2.5 py-0.5 text-[10px] font-semibold text-zinc-200 hover:bg-white/[0.12] hover:text-white transition cursor-pointer"
+                >
+                  Edit
+                </button>
+              )}
+            </div>
             {playlists.length > 0 ? (
               <div className="grid grid-cols-2 gap-2">
                 {playlists.map((pl) => (
-                  <button
+                  <div
                     key={pl.id}
-                    type="button"
-                    onClick={() => {
-                      onClose();
-                      onNavigatePlaylist?.(pl);
-                    }}
-                    className="flex items-center gap-2 rounded-xl bg-white/[0.04] p-1.5 text-left hover:bg-white/[0.08] transition cursor-pointer"
+                    className="group/pin relative flex items-center gap-2 rounded-xl bg-white/[0.04] p-1.5 hover:bg-white/[0.08] transition"
                   >
-                    <PlaylistArtwork playlist={pl} size={32} className="size-8 rounded-lg shrink-0" iconSize={14} />
-                    <span className="truncate text-[11px] font-medium text-foreground">{pl.title}</span>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onNavigatePlaylist?.(pl);
+                      }}
+                      className="flex min-w-0 flex-1 items-center gap-2 text-left cursor-pointer"
+                    >
+                      <PlaylistArtwork playlist={pl} size={32} className="size-8 rounded-lg shrink-0" iconSize={14} />
+                      <span className="truncate text-xs font-medium text-foreground">{pl.title}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        unpinPlaylist(pl.id);
+                      }}
+                      aria-label={`Unpin ${pl.title}`}
+                      title="Unpin playlist"
+                      className="grid size-5 shrink-0 place-items-center rounded-full text-muted-foreground opacity-0 transition group-hover/pin:opacity-100 hover:bg-white/15 hover:text-white cursor-pointer"
+                    >
+                      <CloseIcon size={11} />
+                    </button>
+                  </div>
                 ))}
               </div>
             ) : (
@@ -818,8 +901,8 @@ export function ProfilePopupModal({
                 <button
                   type="button"
                   onClick={() => {
-                    onClose();
-                    onNavigateLibrary?.();
+                    setPinError(null);
+                    setIsPickingPinned(true);
                   }}
                   className="shrink-0 rounded-full bg-primary px-3 py-1 text-[11px] font-semibold text-primary-foreground hover:opacity-90 cursor-pointer"
                 >
@@ -1072,6 +1155,99 @@ export function ProfilePopupModal({
                 <div className="pointer-events-none absolute top-3 left-1/2 z-30 -translate-x-1/2 inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-[#1b1b1f] px-3.5 py-1.5 text-xs font-semibold text-foreground shadow-lg">
                   <CheckIcon size={13} className="text-emerald-400" />
                   <span>Copied</span>
+                </div>
+              )}
+
+              {isPickingPinned && (
+                <div
+                  className="absolute inset-0 z-50 flex flex-col bg-[#141416]/98 backdrop-blur-md p-6"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="flex items-center justify-between gap-3 pb-4 border-b border-white/[0.07]">
+                    <div className="flex flex-col">
+                      <h3 className="text-base font-bold text-foreground">Pin playlists</h3>
+                      <span className="text-xs text-muted-foreground">
+                        Select up to {MAX_PINNED_PLAYLISTS} playlists to feature on your profile ({pinnedIds.length}/{MAX_PINNED_PLAYLISTS})
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setIsPickingPinned(false)}
+                      className="rounded-full bg-primary px-4 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90 transition cursor-pointer"
+                    >
+                      Done
+                    </button>
+                  </div>
+
+                  {pinError && (
+                    <div className="mt-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                      {pinError}
+                    </div>
+                  )}
+
+                  <div className="mt-4 flex-1 overflow-y-auto space-y-1.5 pr-1">
+                    {availablePlaylists.length === 0 ? (
+                      <div className="py-12 text-center text-xs text-muted-foreground">
+                        Create or save a playlist first to pin it here.
+                      </div>
+                    ) : (
+                      availablePlaylists.map((pl) => {
+                        const norm = pl.id.replace(/^VL/, "");
+                        const isPinned = pinnedIds.some((id) => id.replace(/^VL/, "") === norm);
+                        const atLimit = pinnedIds.length >= MAX_PINNED_PLAYLISTS && !isPinned;
+                        return (
+                          <button
+                            key={pl.id}
+                            type="button"
+                            onClick={() => {
+                              const res = togglePinPlaylist(pl.id);
+                              if (res.limitReached) {
+                                setPinError(`You can only pin up to ${MAX_PINNED_PLAYLISTS} playlists. Unpin one first.`);
+                              } else {
+                                setPinError(null);
+                              }
+                            }}
+                            className={cn(
+                              "flex w-full items-center justify-between gap-3 rounded-xl border px-3 py-2.5 text-left transition cursor-pointer",
+                              isPinned
+                                ? "border-primary/40 bg-primary/10"
+                                : atLimit
+                                  ? "border-white/[0.05] bg-white/[0.02] opacity-60 hover:opacity-90"
+                                  : "border-white/[0.06] bg-white/[0.03] hover:bg-white/[0.07]",
+                            )}
+                          >
+                            <div className="flex min-w-0 items-center gap-3">
+                              <PlaylistArtwork
+                                playlist={pl}
+                                size={40}
+                                className="size-10 rounded-lg shrink-0"
+                                iconSize={16}
+                              />
+                              <div className="flex min-w-0 flex-col">
+                                <span className="truncate text-sm font-semibold text-foreground">
+                                  {pl.title}
+                                </span>
+                                <span className="truncate text-xs text-muted-foreground">
+                                  {pl.owner || "Playlist"}
+                                </span>
+                              </div>
+                            </div>
+                            <span
+                              className={cn(
+                                "inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold",
+                                isPinned
+                                  ? "bg-primary text-primary-foreground"
+                                  : "border border-white/10 bg-white/[0.06] text-zinc-200",
+                              )}
+                            >
+                              {isPinned && <CheckIcon size={12} />}
+                              <span>{isPinned ? "Pinned" : "Pin"}</span>
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
                 </div>
               )}
 

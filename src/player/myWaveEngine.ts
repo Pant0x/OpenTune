@@ -1,6 +1,20 @@
 import type { LibraryController, LibraryState } from "./LibraryController";
 import type { SearchController } from "./SearchController";
 import type { Track } from "../datasource/types";
+import { getPlayHistory } from "./playHistory";
+
+function getMergedRecentTracks(libraryState: LibraryState): Track[] {
+  const localRecent = getPlayHistory().map((entry) => entry.track);
+  const libraryRecent = libraryState.library?.recentlyPlayed ?? [];
+  const merged: Track[] = [];
+  const seen = new Set<string>();
+  for (const track of [...localRecent, ...libraryRecent]) {
+    if (!track?.id || seen.has(track.id)) continue;
+    seen.add(track.id);
+    merged.push(track);
+  }
+  return merged;
+}
 
 function readBlockedArtists(): string[] {
   if (typeof localStorage === "undefined") return [];
@@ -88,12 +102,12 @@ export function buildLocalWaveTracks(
   };
 
   const liked = libraryState.library?.likedSongs ?? [];
-  const recent = libraryState.library?.recentlyPlayed ?? [];
+  const recent = getMergedRecentTracks(libraryState);
   const followedArtists = libraryState.library?.artists ?? [];
 
   for (const a of followedArtists) bumpArtist(a.name, 4.0);
   liked.slice(0, 60).forEach((t, idx) => bumpArtist(t.artist, Math.max(1.5, 3.5 - idx * 0.03)));
-  recent.slice(0, 40).forEach((t, idx) => bumpArtist(t.artist, Math.max(1.0, 2.8 - idx * 0.04)));
+  recent.slice(0, 50).forEach((t, idx) => bumpArtist(t.artist, Math.max(1.2, 3.8 - idx * 0.05)));
 
   const seenIds = new Set<string>();
   const seenFingerprints = new Set<string>();
@@ -120,7 +134,7 @@ export function buildLocalWaveTracks(
 
 function computeSeedKey(libraryState: LibraryState): string {
   const likedIds = (libraryState.library?.likedSongs ?? []).slice(0, 5).map((t) => t.id).join(",");
-  const recentIds = (libraryState.library?.recentlyPlayed ?? []).slice(0, 5).map((t) => t.id).join(",");
+  const recentIds = getMergedRecentTracks(libraryState).slice(0, 6).map((t) => t.id).join(",");
   const artistNames = (libraryState.library?.artists ?? []).slice(0, 5).map((a) => a.name).join(",");
   return `${likedIds}|${recentIds}|${artistNames}`;
 }
@@ -177,24 +191,37 @@ export async function buildPersonalizedWave(
   }
 
   const liked = libraryState.library?.likedSongs ?? [];
-  const recent = libraryState.library?.recentlyPlayed ?? [];
+  const recent = getMergedRecentTracks(libraryState);
   const artists = libraryState.library?.artists ?? [];
 
   const seedPool: Track[] = [];
   const seenSeedArtists = new Set<string>();
-  for (const t of [...liked, ...recent]) {
+  for (const t of [...recent.slice(0, 4), ...liked.slice(0, 4), ...recent.slice(4), ...liked.slice(4)]) {
     if (!t?.id || t.source === "local") continue;
     const pa = primaryArtistOf(t.artist);
     if (pa && seenSeedArtists.has(pa)) continue;
     if (pa) seenSeedArtists.add(pa);
     seedPool.push(t);
-    if (seedPool.length >= 3) break;
+    if (seedPool.length >= 4) break;
   }
 
-  const artistSeedNames = artists
-    .map((a) => a.name)
-    .filter((name) => name && !seenSeedArtists.has(name.toLowerCase()))
-    .slice(0, 2);
+  const recentArtistsRanked: string[] = [];
+  const seenRecentArtists = new Set<string>();
+  for (const t of [...recent.slice(0, 20), ...liked.slice(0, 20)]) {
+    const firstArtist = t.artist.split(/,|&|\bfeat\.?\b|\bft\.?\b/i)[0]?.trim();
+    if (!firstArtist) continue;
+    const key = firstArtist.toLowerCase();
+    if (seenRecentArtists.has(key) || seenSeedArtists.has(key)) continue;
+    seenRecentArtists.add(key);
+    recentArtistsRanked.push(firstArtist);
+  }
+
+  const artistSeedNames = [
+    ...artists
+      .map((a) => a.name)
+      .filter((name) => name && !seenSeedArtists.has(name.toLowerCase())),
+    ...recentArtistsRanked,
+  ].slice(0, 3);
 
   const discoveryPromises: Array<Promise<Track[]>> = [];
 
