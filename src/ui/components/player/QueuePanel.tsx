@@ -560,6 +560,7 @@ const QueueRow = memo(function QueueRow({
             size={collapsed ? 44 : 40}
             preferProxy
             artworkUrl={track.artworkUrl || (track.id ? getVideoArtworkFallback(track.id) : undefined)}
+            resolveReleaseFor={track}
             iconSize={collapsed ? 20 : 18}
           />
           <span
@@ -2124,6 +2125,7 @@ export function QueuePanel({ onClose, onOpenHistory, queueOnly = false }: QueueP
                   size={40}
                   preferProxy
                   artworkUrl={currentTrack.artworkUrl || (currentTrack.id ? getVideoArtworkFallback(currentTrack.id) : undefined)}
+                  resolveReleaseFor={currentTrack}
                   iconSize={18}
                 />
                 {isPlaying && (
@@ -2231,6 +2233,7 @@ export function QueuePanel({ onClose, onOpenHistory, queueOnly = false }: QueueP
                           size={36}
                           preferProxy
                           artworkUrl={track.artworkUrl || (track.id ? getVideoArtworkFallback(track.id) : undefined)}
+                          resolveReleaseFor={track}
                           iconSize={16}
                         />
                         <span className="absolute inset-0 grid place-items-center bg-black/40 opacity-0 transition-opacity group-hover:opacity-100">

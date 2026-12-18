@@ -2,7 +2,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { cn } from "@/lib/utils";
 import { AlbumIcon, MusicNoteIcon, PlaylistIcon, UserIcon } from "@/ui/icons";
+import type { Track } from "../../datasource/types";
 import { getArtworkSizeBucket, getArtworkUrlCandidates, isVideoThumbnailUrl } from "../../datasource/youtube/artwork";
+import { useSpotifyTrackCover } from "../../services/SpotifyService";
 import {
   forgetResolvedArtworkUrl,
   getResolvedArtworkUrl,
@@ -58,10 +60,15 @@ interface TrackArtworkProps {
    */
   size?: number;
   variant?: "track" | "album" | "artist" | "playlist";
+  /**
+   * When provided for an official catalog track whose `artworkUrl` is missing or a YouTube video
+   * thumbnail, upgrades it automatically to the square main-release artwork.
+   */
+  resolveReleaseFor?: Pick<Track, "title" | "artist" | "album" | "isVideo" | "source">;
 }
 
 export function TrackArtwork({
-  artworkUrl,
+  artworkUrl: rawArtworkUrl,
   className,
   iconSize = 24,
   loading = "lazy",
@@ -69,7 +76,23 @@ export function TrackArtwork({
   retryOnError = false,
   size,
   variant = "track",
+  resolveReleaseFor,
 }: TrackArtworkProps) {
+  const shouldResolveRelease = Boolean(
+    resolveReleaseFor
+      && (!rawArtworkUrl || isVideoThumbnailUrl(rawArtworkUrl))
+      && !resolveReleaseFor.isVideo
+      && resolveReleaseFor.source !== "local"
+      && resolveReleaseFor.source !== "soundcloud",
+  );
+  const resolvedReleaseUrl = useSpotifyTrackCover(
+    shouldResolveRelease ? resolveReleaseFor?.title : undefined,
+    shouldResolveRelease ? resolveReleaseFor?.artist : undefined,
+    rawArtworkUrl,
+    resolveReleaseFor?.album,
+  );
+  const artworkUrl = (shouldResolveRelease ? resolvedReleaseUrl : rawArtworkUrl) || rawArtworkUrl;
+
   const sizeBucket = size == null ? null : getArtworkSizeBucket(size);
   const effectiveSize = sizeBucket ?? size ?? null;
   /*

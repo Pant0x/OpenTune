@@ -7,12 +7,17 @@ import {
   DiscordIcon,
   MusicNoteIcon,
   PencilIcon,
+  PlayActiveIcon,
   PlayIcon,
   PlaylistIcon,
   ShareIcon,
   UserPlusIcon,
 } from "@/ui/icons";
 import { useAuthProfile } from "../../lib/authProfile";
+import {
+  USER_STATUS_OPTIONS,
+  useUserStatus,
+} from "../../lib/userStatus";
 import {
   friendsListeningService,
   useFriendsActivity,
@@ -32,7 +37,9 @@ import {
 import { useSpotifyTrackCover } from "../../services/SpotifyService";
 import { isVideoThumbnailUrl } from "../../datasource/youtube/artwork";
 import type { Album, Playlist, Track } from "../../datasource/types";
+import { PlaylistArtwork } from "./PlaylistArtwork";
 import { TrackArtwork } from "./TrackArtwork";
+import { UserStatusBadge, UserStatusMenu } from "./UserStatusBadge";
 
 export type ProfileModuleId =
   | "recent"
@@ -226,12 +233,27 @@ export function ProfilePopupModal({
   const [copiedShare, setCopiedShare] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
   const [confirmRemoveFriend, setConfirmRemoveFriend] = useState(false);
+  const [userStatus, setUserStatus] = useUserStatus();
+  const [isStatusMenuOpen, setIsStatusMenuOpen] = useState(false);
+  const statusPickerRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setConfirmRemoveFriend(false);
     setIsEditing(false);
+    setIsStatusMenuOpen(false);
   }, [isOpen, viewedProfile?.handle, viewedProfile?.id]);
+
+  useEffect(() => {
+    if (!isStatusMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (statusPickerRef.current && !statusPickerRef.current.contains(e.target as Node)) {
+        setIsStatusMenuOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    return () => window.removeEventListener("mousedown", onPointerDown);
+  }, [isStatusMenuOpen]);
   const visibleZoneRef = useRef<HTMLDivElement>(null);
   const hiddenZoneRef = useRef<HTMLDivElement>(null);
   const [dragState, setDragState] = useState<{
@@ -570,20 +592,38 @@ export function ProfilePopupModal({
             {recentTracks.length === 0 ? (
               <p className="py-4 text-center text-xs text-muted-foreground">No recent tracks played yet.</p>
             ) : (
-              <div className="flex flex-col gap-2">
+              <div className="flex flex-col gap-1">
                 {recentTracks.map((t, i) => (
-                  <div key={t.id} className="flex items-center justify-between gap-2.5">
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => void playerController.loadTrack(t)}
+                    title={`Play ${t.title}`}
+                    className="group/item flex w-full items-center justify-between gap-2.5 rounded-xl px-1.5 py-1 text-left transition-colors hover:bg-white/[0.07] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
                     <div className="flex min-w-0 items-center gap-2.5">
-                      <TrackArtwork artworkUrl={t.artworkUrl} size={32} className="size-8 rounded-md shrink-0" iconSize={14} />
+                      <span className="relative size-8 shrink-0 overflow-hidden rounded-md">
+                        <TrackArtwork
+                          artworkUrl={t.artworkUrl}
+                          resolveReleaseFor={t}
+                          size={32}
+                          preferProxy
+                          className="size-8 rounded-md"
+                          iconSize={14}
+                        />
+                        <span className="absolute inset-0 grid place-items-center bg-black/55 opacity-0 transition-opacity group-hover/item:opacity-100">
+                          <PlayActiveIcon size={13} className="text-white" />
+                        </span>
+                      </span>
                       <div className="flex min-w-0 flex-col">
-                        <span className="truncate text-xs font-medium text-foreground">{t.title}</span>
+                        <span className="truncate text-xs font-medium text-foreground group-hover/item:text-primary transition-colors">{t.title}</span>
                         <span className="truncate text-[11px] text-muted-foreground">{t.artist}</span>
                       </div>
                     </div>
                     <span className="shrink-0 text-[10px] text-muted-foreground">
                       {i === 0 ? "recent" : `${i + 1}h`}
                     </span>
-                  </div>
+                  </button>
                 ))}
               </div>
             )}
@@ -644,16 +684,34 @@ export function ProfilePopupModal({
             {topTracks.length === 0 ? (
               <p className="py-4 text-center text-xs text-muted-foreground">No listening history yet.</p>
             ) : (
-              <div className="flex flex-col gap-2">
+              <div className="flex flex-col gap-1">
                 {topTracks.map((t, i) => (
-                  <div key={t.id} className="flex items-center gap-2.5">
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => void playerController.loadTrack(t)}
+                    title={`Play ${t.title}`}
+                    className="group/item flex w-full items-center gap-2.5 rounded-xl px-1.5 py-1 text-left transition-colors hover:bg-white/[0.07] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
                     <span className="w-3 text-[11px] font-medium text-muted-foreground tabular-nums">{i + 1}</span>
-                    <TrackArtwork artworkUrl={t.artworkUrl} size={32} className="size-8 rounded-md shrink-0" iconSize={14} />
+                    <span className="relative size-8 shrink-0 overflow-hidden rounded-md">
+                      <TrackArtwork
+                        artworkUrl={t.artworkUrl}
+                        resolveReleaseFor={t}
+                        size={32}
+                        preferProxy
+                        className="size-8 rounded-md"
+                        iconSize={14}
+                      />
+                      <span className="absolute inset-0 grid place-items-center bg-black/55 opacity-0 transition-opacity group-hover/item:opacity-100">
+                        <PlayActiveIcon size={13} className="text-white" />
+                      </span>
+                    </span>
                     <div className="flex min-w-0 flex-col">
-                      <span className="truncate text-xs font-medium text-foreground">{t.title}</span>
+                      <span className="truncate text-xs font-medium text-foreground group-hover/item:text-primary transition-colors">{t.title}</span>
                       <span className="truncate text-[11px] text-muted-foreground">{t.artist}</span>
                     </div>
-                  </div>
+                  </button>
                 ))}
               </div>
             )}
@@ -675,7 +733,7 @@ export function ProfilePopupModal({
                     }}
                     className="flex items-center gap-2 rounded-xl bg-white/[0.04] p-1.5 text-left hover:bg-white/[0.08] transition cursor-pointer"
                   >
-                    <TrackArtwork artworkUrl={pl.artworkUrl} size={32} variant="playlist" className="size-8 rounded-lg shrink-0" iconSize={14} />
+                    <PlaylistArtwork playlist={pl} size={32} className="size-8 rounded-lg shrink-0" iconSize={14} />
                     <span className="truncate text-[11px] font-medium text-foreground">{pl.title}</span>
                   </button>
                 ))}
@@ -954,26 +1012,87 @@ export function ProfilePopupModal({
               {/* Header */}
               <div className="flex flex-wrap items-start justify-between gap-4 border-b border-white/[0.06] bg-white/[0.02] px-6 py-5">
                 <div className="flex items-center gap-4 min-w-0">
-                  <div className="relative shrink-0">
-                    {avatarUrl && !avatarFailed ? (
-                      <img
-                        src={avatarUrl}
-                        alt={displayName}
-                        onError={() => setAvatarFailed(true)}
-                        className="size-16 rounded-2xl object-cover ring-1 ring-white/10"
-                      />
+                  <div ref={statusPickerRef} className="relative shrink-0">
+                    {isOwnProfile ? (
+                      <button
+                        type="button"
+                        onClick={() => setIsStatusMenuOpen((open) => !open)}
+                        title="Change online status"
+                        aria-label="Change online status"
+                        className="relative block rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer group/avatar"
+                      >
+                        {avatarUrl && !avatarFailed ? (
+                          <img
+                            src={avatarUrl}
+                            alt={displayName}
+                            onError={() => setAvatarFailed(true)}
+                            className="size-16 rounded-2xl object-cover ring-1 ring-white/10 transition group-hover/avatar:brightness-90"
+                          />
+                        ) : (
+                          <div className="grid size-16 place-items-center rounded-2xl bg-white/[0.08] text-2xl font-bold text-foreground ring-1 ring-white/10">
+                            {initialLetter}
+                          </div>
+                        )}
+                        <UserStatusBadge
+                          status={userStatus}
+                          size={18}
+                          cutoutColor="#141416"
+                          className="absolute -bottom-1 -right-1 shadow-md"
+                        />
+                      </button>
                     ) : (
-                      <div className="grid size-16 place-items-center rounded-2xl bg-white/[0.08] text-2xl font-bold text-foreground ring-1 ring-white/10">
-                        {initialLetter}
+                      <>
+                        {avatarUrl && !avatarFailed ? (
+                          <img
+                            src={avatarUrl}
+                            alt={displayName}
+                            onError={() => setAvatarFailed(true)}
+                            className="size-16 rounded-2xl object-cover ring-1 ring-white/10"
+                          />
+                        ) : (
+                          <div className="grid size-16 place-items-center rounded-2xl bg-white/[0.08] text-2xl font-bold text-foreground ring-1 ring-white/10">
+                            {initialLetter}
+                          </div>
+                        )}
+                        <UserStatusBadge
+                          status={livePeerMatch?.isOnline ? (livePeerMatch.status ?? "online") : "invisible"}
+                          size={18}
+                          cutoutColor="#141416"
+                          className="absolute -bottom-1 -right-1 shadow-md"
+                        />
+                      </>
+                    )}
+
+                    {isOwnProfile && isStatusMenuOpen && (
+                      <div className="absolute left-0 top-full z-40 mt-2">
+                        <UserStatusMenu
+                          value={userStatus}
+                          onChange={(next) => setUserStatus(next)}
+                          onClose={() => setIsStatusMenuOpen(false)}
+                        />
                       </div>
                     )}
-                    <span className="absolute -bottom-0.5 -right-0.5 size-3.5 rounded-full border-2 border-[#141416] bg-emerald-400" />
                   </div>
 
                   <div className="flex min-w-0 flex-col">
-                    <h2 className="truncate text-2xl font-bold tracking-tight text-foreground">
-                      {displayName}
-                    </h2>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <h2 className="truncate text-2xl font-bold tracking-tight text-foreground">
+                        {displayName}
+                      </h2>
+                      {isOwnProfile && (
+                        <button
+                          type="button"
+                          onClick={() => setIsStatusMenuOpen((open) => !open)}
+                          className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.05] px-2.5 py-0.5 text-[11px] font-medium text-zinc-300 hover:bg-white/[0.1] hover:text-white transition cursor-pointer"
+                          title="Change online status"
+                        >
+                          <UserStatusBadge status={userStatus} size={11} cutoutColor="#1b1b1f" />
+                          <span>
+                            {(USER_STATUS_OPTIONS.find((item) => item.value === userStatus) ?? USER_STATUS_OPTIONS[0]).label}
+                          </span>
+                        </button>
+                      )}
+                    </div>
                     <span className="truncate text-xs text-muted-foreground">@{handle}</span>
                     {profileBio && (
                       <span className="mt-1 line-clamp-1 text-xs text-zinc-400">{profileBio}</span>

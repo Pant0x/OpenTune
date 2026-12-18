@@ -160,7 +160,9 @@ import {
 } from "../settings/renderEffects";
 import { AuthModal } from "../components/AuthModal";
 import { getCurrentDeviceInfo, useAuthProfile } from "../../lib/authProfile";
+import { useUserStatus } from "../../lib/userStatus";
 import { ExternalLinkButton } from "../components/ExternalLinkButton";
+import { UserStatusBadge } from "../components/UserStatusBadge";
 import {
   AUTO_LYRICS_SOURCE,
   setPreferredLyricsSourceId,
@@ -760,9 +762,8 @@ export function SettingsPage({
 
   const handleSignOutAll = async () => {
     try {
-      if (libraryState.status === "ready") {
-        await libraryController.signOut();
-      }
+      await libraryController.cancelSignIn().catch(() => {});
+      await libraryController.signOut();
     } catch (err) {
       console.error("Sign out error:", err);
     }
@@ -868,12 +869,13 @@ export function SettingsPage({
   const discordShowButton = useDiscordShowButton();
 
   const localMusicFolder = useLocalMusicFolder();
+  const [userStatus] = useUserStatus();
   const account = libraryState.library?.account;
-  const isSignedIn = Boolean(account) && libraryState.status !== "signed-out";
-  const authBusy = !isSignedIn
-    && (libraryState.status === "restoring"
-      || libraryState.status === "authorizing"
-      || libraryState.status === "loading");
+  const isSignedIn = Boolean(account && account.name !== "Local")
+    && libraryState.status !== "signed-out"
+    && libraryState.sessionConfirmedAt !== null;
+  const authBusy = libraryState.status === "authorizing"
+    || (!isSignedIn && (libraryState.status === "restoring" || libraryState.status === "loading"));
 
   const handleToggleOAuthProvider = async (provider: "google" | "discord", currentlyConnected: boolean) => {
     if (!cloudProfile) {
@@ -1434,7 +1436,12 @@ export function SettingsPage({
                   iconSize={16}
                 />
                 {cloudProfile && (
-                  <span className="absolute -bottom-0.5 -right-0.5 size-2.5 rounded-full bg-emerald-500 ring-2 ring-background" />
+                  <UserStatusBadge
+                    status={userStatus}
+                    size={12}
+                    cutoutColor="#09090b"
+                    className="absolute -bottom-0.5 -right-0.5"
+                  />
                 )}
               </div>
               <div className="flex min-w-0 flex-col">
@@ -1492,7 +1499,12 @@ export function SettingsPage({
                   iconSize={30}
                 />
                 {cloudProfile && (
-                  <span className="absolute -bottom-0.5 -right-0.5 size-3.5 rounded-full bg-emerald-500 ring-2 ring-background" />
+                  <UserStatusBadge
+                    status={userStatus}
+                    size={16}
+                    cutoutColor="#09090b"
+                    className="absolute -bottom-0.5 -right-0.5"
+                  />
                 )}
               </div>
 
@@ -1869,10 +1881,16 @@ export function SettingsPage({
 
       {activeTab === "youtube" && (
         <div className="flex flex-col gap-5" role="tabpanel" aria-label="YouTube integration settings">
-          <section className="rounded-2xl border border-border/40 bg-card/55 p-4" aria-labelledby="ytmusic-settings-title">
-            <h2 id="ytmusic-settings-title" className="sr-only">
-              YouTube Music Integration
+          <div className="flex flex-col gap-1">
+            <h2 id="ytmusic-settings-title" className="text-xl font-bold tracking-tight text-foreground">
+              YouTube
             </h2>
+            <p className="text-sm text-muted-foreground">
+              Sign in to your YouTube account to sync playlists, likes &amp; history, and prevent playback errors.
+            </p>
+          </div>
+
+          <section className="rounded-2xl border border-border/40 bg-card/55 p-4" aria-labelledby="ytmusic-settings-title">
             {isSignedIn ? (
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div className="flex items-center gap-3.5 min-w-0">
@@ -1938,14 +1956,25 @@ export function SettingsPage({
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  disabled={authBusy}
-                  onClick={() => void libraryController.signIn()}
-                  className="shrink-0 rounded-full bg-primary px-5 py-2 text-xs font-semibold text-primary-foreground shadow-sm hover:bg-primary/90 transition cursor-pointer disabled:opacity-50"
-                >
-                  {authBusy ? "Connecting…" : "Sign in"}
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  {libraryState.status === "authorizing" && (
+                    <button
+                      type="button"
+                      onClick={() => void libraryController.cancelSignIn()}
+                      className="shrink-0 rounded-full border border-border/60 px-4 py-2 text-xs font-medium text-muted-foreground hover:bg-white/10 hover:text-foreground transition cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={authBusy}
+                    onClick={() => void libraryController.signIn()}
+                    className="shrink-0 rounded-full bg-primary px-5 py-2 text-xs font-semibold text-primary-foreground shadow-sm hover:bg-primary/90 transition cursor-pointer disabled:opacity-50"
+                  >
+                    {authBusy ? "Connecting…" : "Sign in"}
+                  </button>
+                </div>
               </div>
             )}
             {libraryState.error && <p className="mt-2 text-xs text-destructive">{libraryState.error}</p>}
@@ -2086,29 +2115,34 @@ export function SettingsPage({
             <div className="mb-2.5 flex items-center justify-between text-[11px] font-semibold text-zinc-300">
               <span>
                 {discordStatusDisplay === "song"
-                  ? "Listening to Silk Facë"
+                  ? "Listening to Song Title"
                   : discordStatusDisplay === "app"
                     ? "Listening to OpenTune"
-                    : "Listening to Yeat"}
+                    : "Listening to Artist Name"}
               </span>
               <span className="text-zinc-500">•••</span>
             </div>
             <div className="flex items-center gap-3.5">
               <div className="relative size-16 shrink-0">
-                <div className="size-16 rounded-lg bg-gradient-to-br from-emerald-950 via-zinc-800 to-zinc-900 border border-white/10 flex items-center justify-center text-xs font-bold text-white/70">
-                  ADL
+                <div className="size-16 rounded-lg bg-white/[0.06] border border-white/10 flex flex-col items-center justify-center gap-1 text-zinc-400">
+                  <MusicNoteIcon size={20} />
+                  <span className="text-[9px] font-semibold uppercase tracking-wider text-zinc-400">Cover</span>
                 </div>
                 <span
-                  className="absolute -bottom-1 -right-1 flex size-6 items-center justify-center rounded-full border-2 border-[#111214] bg-[#232428] text-[10px] font-bold text-white"
-                  title={discordArtistAvatar ? "Artist portrait" : "OpenTune logo"}
+                  className="absolute -bottom-1 -right-1 flex size-6 items-center justify-center rounded-full border-2 border-[#111214] bg-[#232428] text-zinc-200"
+                  title={discordArtistAvatar ? "Artist avatar" : "OpenTune badge"}
                 >
-                  {discordArtistAvatar ? "Y" : "OT"}
+                  {discordArtistAvatar ? (
+                    <UserIcon size={12} />
+                  ) : (
+                    <img src={appIcon} alt="OpenTune" className="size-3.5 rounded-full object-cover" />
+                  )}
                 </span>
               </div>
               <div className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate text-sm font-bold text-white">Silk Facë</span>
-                <span className="truncate text-xs text-zinc-300">Yeat</span>
-                <span className="truncate text-xs text-zinc-400">ADL</span>
+                <span className="truncate text-sm font-bold text-white">Song Title</span>
+                <span className="truncate text-xs text-zinc-300">Artist Name</span>
+                <span className="truncate text-xs text-zinc-400">Album Name</span>
                 {discordShowTimestamps && (
                   <span className="mt-0.5 inline-flex items-center gap-1 text-xs font-medium text-[#23a55a]">
                     <MusicNoteIcon size={12} />

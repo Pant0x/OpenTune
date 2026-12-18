@@ -150,6 +150,7 @@ export class LibraryController {
   /** Which flow `setAuthStage` is reporting for; the two share every stage but the first. */
   private activeAuthFlow: AuthFlow = "sign-in";
   private dislikedTrackIds: Set<string> = readDislikedTrackIds();
+  private lastRemoteLibrary: LibrarySnapshot | null = null;
   private sessionRecoveryPromise: Promise<void> | null = null;
   private lastSessionRecoveryAt = 0;
 
@@ -285,13 +286,49 @@ export class LibraryController {
     }
   }
 
+  private buildMergedLibrarySnapshot(remoteLibrary?: LibrarySnapshot | null): LibrarySnapshot {
+    const remote = remoteLibrary !== undefined ? remoteLibrary : this.lastRemoteLibrary;
+    const account = remote?.account && remote.account.name !== "Local" ? remote.account : undefined;
+    const localSnapshot = buildLocalLibrarySnapshot(account);
+
+    if (!remote || !account) {
+      return localSnapshot;
+    }
+
+    const dedupe = <T>(items: T[], getKey: (item: T) => string): T[] => {
+      const seen = new Set<string>();
+      const out: T[] = [];
+      for (const item of items) {
+        const key = getKey(item);
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        out.push(item);
+      }
+      return out;
+    };
+
+    return {
+      account,
+      playlists: dedupe([...localSnapshot.playlists, ...remote.playlists], (p) => p.id.replace(/^VL/, "")),
+      albums: dedupe([...localSnapshot.albums, ...remote.albums], (a) => a.id),
+      artists: dedupe([...(localSnapshot.artists ?? []), ...(remote.artists ?? [])], (a) => (a.id || a.name).toLowerCase()),
+      likedSongsPlaylist: remote.likedSongsPlaylist ?? localSnapshot.likedSongsPlaylist,
+      likedSongs: dedupe([...localSnapshot.likedSongs, ...remote.likedSongs], (t) => t.id),
+      librarySongs: remote.librarySongs ?? [],
+      recentlyPlayed: remote.recentlyPlayed ?? [],
+    };
+  }
+
   private async restoreSession(): Promise<void> {
     try {
       const cachedLibrary = await this.dataSource.getCachedLibrary?.();
+      this.lastRemoteLibrary = cachedLibrary?.account && cachedLibrary.account.name !== "Local"
+        ? cachedLibrary
+        : null;
       this.setState({
-        library: buildLocalLibrarySnapshot(cachedLibrary?.account),
-        status: cachedLibrary?.account ? "ready" : "restoring",
-        sessionConfirmedAt: cachedLibrary?.account ? Date.now() : null,
+        library: this.buildMergedLibrarySnapshot(this.lastRemoteLibrary),
+        status: "restoring",
+        sessionConfirmedAt: null,
         error: null,
       });
 
@@ -304,13 +341,21 @@ export class LibraryController {
       const restored = await this.dataSource.restoreSession?.()
         || await this.dataSource.refreshSession?.();
       if (!restored) {
-        this.setState({ status: "signed-out", authPrompt: null, error: null, sessionConfirmedAt: null });
+        this.lastRemoteLibrary = null;
+        this.setState({
+          status: "signed-out",
+          library: buildLocalLibrarySnapshot(),
+          authPrompt: null,
+          error: null,
+          sessionConfirmedAt: null,
+        });
         return;
       }
 
       this.setState({
         status: "ready",
-        sessionConfirmedAt: this.state.sessionConfirmedAt || Date.now(),
+        library: this.buildMergedLibrarySnapshot(this.lastRemoteLibrary),
+        sessionConfirmedAt: Date.now(),
         error: null,
       });
 
@@ -398,6 +443,7 @@ export class LibraryController {
    */
   async signOut(): Promise<void> {
     try {
+      this.lastRemoteLibrary = null;
       const fellBackToAnotherAccount = await this.dataSource.signOut?.() ?? false;
       if (fellBackToAnotherAccount) {
         this.setState({
@@ -504,6 +550,7 @@ export class LibraryController {
       const outcome = await this.dataSource.removeGoogleAccount(id);
       if (outcome === "unchanged") return;
       if (outcome === "signed-out") {
+        this.lastRemoteLibrary = null;
         this.setState({
           status: "signed-out",
           authPrompt: null,
@@ -531,9 +578,10 @@ export class LibraryController {
       const library = await withTimeout(
         this.dataSource.getLibrary(
           (updatedLibrary) => {
+            this.lastRemoteLibrary = updatedLibrary;
             this.setState({
               status: "ready",
-              library: buildLocalLibrarySnapshot(updatedLibrary.account),
+              library: this.buildMergedLibrarySnapshot(updatedLibrary),
               authPrompt: null,
               error: null,
               sessionConfirmedAt: this.state.sessionConfirmedAt || Date.now(),
@@ -561,19 +609,20 @@ export class LibraryController {
   }
 
   private applyLibrary(library: LibrarySnapshot): void {
-    const localSnapshot = buildLocalLibrarySnapshot(library.account);
+    this.lastRemoteLibrary = library;
+    const mergedSnapshot = this.buildMergedLibrarySnapshot(library);
     this.setState({
       status: "ready",
-      library: localSnapshot,
+      library: mergedSnapshot,
       authPrompt: null,
       error: null,
-      sessionConfirmedAt: this.state.sessionConfirmedAt || Date.now(),
+      sessionConfirmedAt: Date.now(),
     });
     logInternalInfo("LibraryController.refresh success", {
-      albumCount: localSnapshot.albums.length,
-      playlistCount: localSnapshot.playlists.length,
-      likedSongCount: localSnapshot.likedSongs.length,
-      recentTrackCount: localSnapshot.recentlyPlayed.length,
+      albumCount: mergedSnapshot.albums.length,
+      playlistCount: mergedSnapshot.playlists.length,
+      likedSongCount: mergedSnapshot.likedSongs.length,
+      recentTrackCount: mergedSnapshot.recentlyPlayed.length,
     });
   }
 
@@ -656,7 +705,7 @@ export class LibraryController {
   async setArtistSubscribed(artist: Artist, subscribed: boolean): Promise<void> {
     setLocalArtistSubscribed(artist, subscribed);
     this.setState({
-      library: buildLocalLibrarySnapshot(this.state.library?.account),
+      library: this.buildMergedLibrarySnapshot(),
     });
   }
 
@@ -752,15 +801,23 @@ export class LibraryController {
   async setAlbumSaved(album: Album, saved: boolean): Promise<void> {
     setLocalAlbumSaved(album, saved);
     this.setState({
-      library: buildLocalLibrarySnapshot(this.state.library?.account),
+      library: this.buildMergedLibrarySnapshot(),
     });
   }
 
   async getPlaylistTracks(playlist: Playlist, onUpdate?: (tracks: Track[]) => void): Promise<Track[]> {
     if (playlist.id === "LM" || playlist.kind === "liked-songs") {
-      const liked = [...getLocalLibraryData().likedSongs];
-      onUpdate?.(liked);
-      return liked;
+      const localLiked = getLocalLibraryData().likedSongs;
+      const remoteLiked = this.lastRemoteLibrary?.likedSongs ?? [];
+      const seen = new Set<string>();
+      const combined: Track[] = [];
+      for (const item of [...localLiked, ...remoteLiked]) {
+        if (!item?.id || seen.has(item.id)) continue;
+        seen.add(item.id);
+        combined.push(item);
+      }
+      onUpdate?.(combined);
+      return combined;
     }
     if (playlist.id.startsWith("shared-playlist:")) {
       const found = getSharedPlaylist(playlist.id);
@@ -939,7 +996,7 @@ export class LibraryController {
     const match = localData.playlists.find((item) => item.id === playlist.id);
     if (match) {
       setLocalPlaylistSaved({ ...match, title: trimmed }, true);
-      this.setState({ library: buildLocalLibrarySnapshot(this.state.library?.account) });
+      this.setState({ library: this.buildMergedLibrarySnapshot() });
     }
   }
 
@@ -987,7 +1044,7 @@ export class LibraryController {
       return;
     }
     setLocalPlaylistSaved(playlist, false);
-    this.setState({ library: buildLocalLibrarySnapshot(this.state.library?.account) });
+    this.setState({ library: this.buildMergedLibrarySnapshot() });
   }
 
   /**
@@ -1016,7 +1073,7 @@ export class LibraryController {
   async setPlaylistSaved(playlist: Playlist, saved: boolean): Promise<void> {
     setLocalPlaylistSaved(playlist, saved);
     this.setState({
-      library: buildLocalLibrarySnapshot(this.state.library?.account),
+      library: this.buildMergedLibrarySnapshot(),
     });
   }
 
@@ -1045,7 +1102,7 @@ export class LibraryController {
     this.persistDislikedTrackIds();
 
     this.setState({
-      library: buildLocalLibrarySnapshot(this.state.library?.account),
+      library: this.buildMergedLibrarySnapshot(),
     });
 
     if (typeof window !== "undefined" && (rating === "none" || rating === "dislike")) {

@@ -603,6 +603,7 @@ export function SearchResultsPage({
                           topResult.item.artworkUrl ||
                           (topResult.kind === "track" && topResult.item.id ? getVideoArtworkFallback(topResult.item.id) : undefined)
                         }
+                        resolveReleaseFor={topResult.kind === "track" ? topResult.item : undefined}
                         iconSize={topResult.kind === "track" ? 34 : 40}
                         variant={topResult.kind}
                       />

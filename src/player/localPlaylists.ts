@@ -406,7 +406,7 @@ export function localPlaylistToPlaylist(playlist: LocalPlaylist): Playlist {
   return {
     id: playlist.id,
     title: playlist.name,
-    owner: "Local files",
+    owner: playlist.paths.length > 0 ? "Local files" : "Custom playlist",
     kind: "local",
     isEditable: true,
     localPaths: playlist.paths,

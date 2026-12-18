@@ -14,6 +14,7 @@ import { useTrackContextMenu } from "../components/TrackContextMenu";
 import { useNowPlaying } from "../hooks/useNowPlaying";
 import type { LibraryState } from "../../player/LibraryController";
 import { useLibraryState } from "../../player/playerStore";
+import { useYouTubeHistorySync } from "../settings/youtubeAccount";
 
 const DAY_MS = 86_400_000;
 
@@ -60,7 +61,27 @@ export function HistoryPage({
 }) {
   const localLibraryState = useLibraryState();
   const libraryState = externalLibraryState ?? localLibraryState;
-  const entries = usePlayHistory();
+  const localEntries = usePlayHistory();
+  const youtubeHistorySync = useYouTubeHistorySync();
+  const entries = useMemo<PlayHistoryEntry[]>(() => {
+    const remoteTracks = youtubeHistorySync ? (libraryState.library?.recentlyPlayed ?? []) : [];
+    if (remoteTracks.length === 0) return localEntries;
+
+    const seenIds = new Set(localEntries.map((entry) => entry.track.id));
+    const oldestLocalAt = localEntries.length > 0
+      ? localEntries[localEntries.length - 1].playedAt
+      : Date.now();
+    const merged = [...localEntries];
+    remoteTracks.forEach((track, index) => {
+      if (!track?.id || seenIds.has(track.id)) return;
+      seenIds.add(track.id);
+      merged.push({
+        track,
+        playedAt: oldestLocalAt - (index + 1) * 60_000,
+      });
+    });
+    return merged;
+  }, [localEntries, youtubeHistorySync, libraryState.library?.recentlyPlayed]);
   const { currentTrackId, isPlaying } = useNowPlaying();
   const { openTrackMenu, openPlaylistPicker, toggleTrackLike } = useTrackContextMenu();
   const [confirmClear, setConfirmClear] = useState(false);

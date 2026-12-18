@@ -23,7 +23,7 @@ import { isLikedSongsId } from "../likedSongsArtwork";
 import { CollectionIconTile } from "../components/CollectionIconTile";
 import { TrackListSkeleton } from "../components/Skeleton";
 import { TrackRow } from "../components/TrackRow";
-import { TrackArtwork } from "../components/TrackArtwork";
+import { PlaylistArtwork } from "../components/PlaylistArtwork";
 import { useNowPlaying } from "../hooks/useNowPlaying";
 import { useKeyboardShortcuts } from "../settings/keyboardShortcuts";
 import { shouldStartPageSearch } from "./pageSearchKeyboard";
@@ -964,7 +964,7 @@ export function PlaylistView({ playlist, playerController, libraryController, on
           title={playlist.title}
           subtitle={
             <div className="flex flex-wrap items-center gap-2">
-              {playlist.owner && playlist.owner !== "Local files" ? (
+              {playlist.owner && playlist.owner !== "Local files" && playlist.owner !== "Custom playlist" ? (
                 <button
                   type="button"
                   onClick={() => {
@@ -1012,14 +1012,15 @@ export function PlaylistView({ playlist, playerController, libraryController, on
               sizeClass="size-44 rounded-2xl shadow-2xl"
               iconSize={64}
             />
-          ) : effectiveArtwork ? (
+          ) : (
             <div className="group relative size-44 shrink-0 overflow-hidden rounded-xl shadow-2xl">
-              <TrackArtwork
-                artworkUrl={effectiveArtwork}
-                size={400}
-                variant="playlist"
+              <PlaylistArtwork
+                playlist={effectiveArtwork ? { ...playlist, artworkUrl: effectiveArtwork } : playlist}
+                tracks={enrichedTracks}
+                size={176}
+                iconSize={48}
                 preferProxy
-                className="size-full object-cover transition-transform duration-200 group-hover:scale-105"
+                className="size-full transition-transform duration-200 group-hover:scale-105"
               />
               {canChangeArtwork && (
                 <button
@@ -1029,68 +1030,14 @@ export function PlaylistView({ playlist, playerController, libraryController, on
                     void handleChooseCustomArtwork();
                   }}
                   className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-black/60 opacity-0 transition-opacity group-hover:opacity-100 text-white text-xs font-semibold cursor-pointer z-10"
-                  title="Change playlist cover"
+                  title={effectiveArtwork ? "Change playlist cover" : "Set custom cover image"}
                 >
                   <PencilIcon size={20} />
-                  <span>Change cover</span>
+                  <span>{effectiveArtwork ? "Change cover" : "Set cover image"}</span>
                 </button>
               )}
             </div>
-          ) : dynamicPlaylistArtworks.length >= 4 ? (
-            <div className="group relative size-44 shrink-0 overflow-hidden rounded-xl shadow-2xl">
-              <div className="size-full grid grid-cols-2 grid-rows-2 bg-neutral-900 transition-transform duration-200 group-hover:scale-105">
-                {dynamicPlaylistArtworks.slice(0, 4).map((art, idx) => (
-                  <TrackArtwork
-                    key={idx}
-                    artworkUrl={art}
-                    size={120}
-                    variant="album"
-                    preferProxy
-                    className="size-full object-cover"
-                    loading="eager"
-                  />
-                ))}
-              </div>
-              {canChangeArtwork && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    void handleChooseCustomArtwork();
-                  }}
-                  className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-black/60 opacity-0 transition-opacity group-hover:opacity-100 text-white text-xs font-semibold cursor-pointer z-10"
-                  title="Set single cover image for this playlist"
-                >
-                  <PencilIcon size={20} />
-                  <span>Set cover image</span>
-                </button>
-              )}
-            </div>
-          ) : dynamicPlaylistArtworks.length > 0 ? (
-            <div className="group relative size-44 shrink-0 overflow-hidden rounded-xl shadow-2xl">
-              <TrackArtwork
-                artworkUrl={dynamicPlaylistArtworks[0]}
-                size={400}
-                variant="album"
-                preferProxy
-                className="size-full object-cover transition-transform duration-200 group-hover:scale-105"
-              />
-              {canChangeArtwork && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    void handleChooseCustomArtwork();
-                  }}
-                  className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-black/60 opacity-0 transition-opacity group-hover:opacity-100 text-white text-xs font-semibold cursor-pointer z-10"
-                  title="Set single cover image for this playlist"
-                >
-                  <PencilIcon size={20} />
-                  <span>Set cover image</span>
-                </button>
-              )}
-            </div>
-          ) : undefined}
+          )}
           actions={(
             <div className="flex items-center gap-2">
               {isSharedPlaylistView && (

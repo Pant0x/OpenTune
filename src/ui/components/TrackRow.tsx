@@ -507,6 +507,7 @@ export const TrackRow = memo(function TrackRow({
             className="size-10 shrink-0 object-cover"
             size={40}
             artworkUrl={track.artworkUrl}
+            resolveReleaseFor={track}
             iconSize={18}
           />
           <div

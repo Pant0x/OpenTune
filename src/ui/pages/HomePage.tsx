@@ -1083,6 +1083,7 @@ function HomeFeaturedLayout({
                   <div className="relative size-11 shrink-0 rounded-lg overflow-hidden bg-white/[0.04]">
                     <TrackArtwork
                       artworkUrl={art}
+                      resolveReleaseFor={track}
                       size={48}
                       preferProxy
                       className="size-full object-cover"

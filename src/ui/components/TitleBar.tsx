@@ -60,7 +60,9 @@ export function TitleBar({
   const appWindow = isTauriEnvironment() ? getCurrentWindow() : null;
   const libraryState = useLibraryState();
   const account = libraryState.library?.account;
-  const isSignedIn = Boolean(account) && libraryState.status !== "signed-out";
+  const isSignedIn = Boolean(account && account.name !== "Local")
+    && libraryState.status !== "signed-out"
+    && libraryState.sessionConfirmedAt !== null;
   const isConnecting = !isSignedIn
     && (libraryState.status === "restoring"
       || libraryState.status === "loading"

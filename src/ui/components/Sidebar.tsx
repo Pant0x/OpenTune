@@ -13,9 +13,11 @@ import { useLibraryState } from "../../player/playerStore";
 import { useAuthProfile } from "../../lib/authProfile";
 import { isGuestRestricted, promptAccountSignIn } from "../../lib/guestMode";
 import { getLocalPlaylistItems, subscribeToLocalPlaylists } from "../../player/localPlaylists";
+import { useUserStatus } from "../../lib/userStatus";
 import { CollectionIconTile } from "./CollectionIconTile";
-import { TrackArtwork } from "./TrackArtwork";
+import { PlaylistArtwork } from "./PlaylistArtwork";
 import { CreatePlaylistModal } from "./CreatePlaylistModal";
+import { UserStatusBadge } from "./UserStatusBadge";
 import { useT } from "../settings/i18n";
 
 interface SidebarProps {
@@ -59,6 +61,7 @@ export function Sidebar({
 }: SidebarProps) {
   const libraryState = useLibraryState();
   const { profile: cloudProfile } = useAuthProfile();
+  const [userStatus] = useUserStatus();
   const t = useT();
   const profileName =
     cloudProfile?.username ||
@@ -209,6 +212,24 @@ export function Sidebar({
             </Tooltip>
           )}
 
+          {localPlaylists.map((playlist) => (
+            <Tooltip key={playlist.id} content={playlist.title} side="right">
+              <button
+                type="button"
+                onClick={() => onNavigatePlaylist(playlist)}
+                aria-label={playlist.title}
+                className="grid size-11 shrink-0 place-items-center overflow-hidden rounded-xl transition-transform duration-150 hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+              >
+                <PlaylistArtwork
+                  playlist={playlist}
+                  size={40}
+                  className="size-10 rounded-xl"
+                  iconSize={18}
+                />
+              </button>
+            </Tooltip>
+          ))}
+
           <Tooltip content={t("nav.createPlaylist")} side="right">
             <button
               type="button"
@@ -238,25 +259,6 @@ export function Sidebar({
               </span>
             </button>
           </Tooltip>
-
-          {localPlaylists.map((playlist) => (
-            <Tooltip key={playlist.id} content={playlist.title} side="right">
-              <button
-                type="button"
-                onClick={() => onNavigatePlaylist(playlist)}
-                aria-label={playlist.title}
-                className="grid size-11 shrink-0 place-items-center overflow-hidden rounded-xl transition-transform duration-150 hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
-              >
-                <TrackArtwork
-                  artworkUrl={playlist.artworkUrl}
-                  size={40}
-                  variant="playlist"
-                  className="size-10 rounded-xl object-cover"
-                  iconSize={18}
-                />
-              </button>
-            </Tooltip>
-          ))}
         </div>
 
         {onOpenProfile && (
@@ -279,7 +281,12 @@ export function Sidebar({
                   {profileInitial}
                 </span>
               )}
-              <span className="absolute bottom-0.5 right-0.5 size-2.5 rounded-full border-2 border-background bg-emerald-400" />
+              <UserStatusBadge
+                status={userStatus}
+                size={13}
+                cutoutColor="#09090b"
+                className="absolute bottom-0 right-0"
+              />
             </button>
           </Tooltip>
         )}

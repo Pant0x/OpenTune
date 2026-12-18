@@ -441,6 +441,7 @@ export function LibraryPage({
                 >
                   <AlbumCard
                     artworkUrl={playlist.artworkUrl}
+                    playlist={playlist}
                     title={playlist.title}
                     subtitle={playlist.owner || "Playlist"}
                     onClick={() => onOpenPlaylist(playlist)}

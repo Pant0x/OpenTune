@@ -1,7 +1,9 @@
 import { memo, useCallback, useRef, type MouseEvent, type ReactNode } from "react";
 import { TiltCard } from "@/components/motion/tilt-card";
 import { MenuDotsIcon, PlayActiveIcon } from "@/ui/icons";
+import type { Playlist } from "../../datasource/types";
 import { propsEqualIgnoringHandlers } from "../../internal/propsEqual";
+import { PlaylistArtwork } from "./PlaylistArtwork";
 import { TrackArtwork } from "./TrackArtwork";
 
 /**
@@ -16,6 +18,7 @@ const DEFAULT_CARD_SIZE = 176;
 interface AlbumCardProps {
   color?: string;
   artworkUrl?: string;
+  playlist?: Playlist;
   title?: string;
   subtitle?: string;
   subtitleContent?: ReactNode;
@@ -39,6 +42,7 @@ interface AlbumCardProps {
 export const AlbumCard = memo(function AlbumCard({
   color = "#333333",
   artworkUrl,
+  playlist,
   title,
   subtitle,
   subtitleContent,
@@ -80,13 +84,22 @@ export const AlbumCard = memo(function AlbumCard({
     >
       <TiltCard max={9} className="aspect-square w-full overflow-hidden rounded-lg shadow-sm">
         <div className="relative size-full" style={{ backgroundColor: color }}>
-          <TrackArtwork
-            className="size-full object-cover"
-            artworkUrl={artworkUrl}
-            iconSize={48}
-            size={size}
-            variant="album"
-          />
+          {playlist ? (
+            <PlaylistArtwork
+              playlist={playlist}
+              size={size}
+              iconSize={48}
+              className="size-full object-cover"
+            />
+          ) : (
+            <TrackArtwork
+              className="size-full object-cover"
+              artworkUrl={artworkUrl}
+              iconSize={48}
+              size={size}
+              variant="album"
+            />
+          )}
           {/* 3-dots menu button in top-right corner on hover */}
           {onContextMenu && (
             <div className="absolute top-2 right-2 z-20 opacity-0 group-hover/card:opacity-100 transition-opacity">

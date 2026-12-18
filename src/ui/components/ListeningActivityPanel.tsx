@@ -2,6 +2,7 @@ import { useState } from "react";
 import { cn } from "@/lib/utils";
 import { CloseIcon, SettingsIcon, UserPlusIcon, PlayIcon, TrashIcon } from "@/ui/icons";
 import { useFriendsActivity, type FriendActivity } from "../../lib/friendsListeningService";
+import { UserStatusBadge } from "./UserStatusBadge";
 import { Tooltip } from "@/components/motion/tooltip";
 import type { Track } from "../../datasource/types";
 
@@ -190,9 +191,11 @@ export function ListeningActivityPanel({
                       title="Listening now"
                     />
                   ) : friend.isOnline ? (
-                    <span
-                      className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-emerald-500 ring-2 ring-background"
-                      title="Online"
+                    <UserStatusBadge
+                      status={friend.status ?? "online"}
+                      size={12}
+                      cutoutColor="#09090b"
+                      className="absolute -bottom-0.5 -right-0.5"
                     />
                   ) : null}
                 </div>

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { supabase } from "./supabaseClient";
 import { getStoredProfile } from "./authProfile";
+import { getUserStatus, type UserPresenceStatus } from "./userStatus";
 import type { Track } from "../datasource/types";
 import { playerController } from "../player/playerStore";
 
@@ -26,6 +27,7 @@ export interface FriendActivity {
   };
   timestamp: number;
   isOnline: boolean;
+  status?: UserPresenceStatus;
   isCustom?: boolean;
 }
 
@@ -101,6 +103,9 @@ class FriendsListeningService {
     if (typeof window !== "undefined") {
       this.initRealtime();
       this.initPlayerSubscription();
+      window.addEventListener("opentune:user-status:changed", () => {
+        void this.broadcastCurrentPresence();
+      });
     }
   }
 
@@ -128,11 +133,12 @@ class FriendsListeningService {
                   handle: presence.handle,
                   discordHandle: presence.discordHandle,
                   avatarUrl: presence.avatarUrl,
-                  isPlaying: Boolean(presence.isPlaying),
+                  isPlaying: presence.status === "invisible" ? false : Boolean(presence.isPlaying),
                   track: presence.track,
                   context: presence.context,
                   timestamp: presence.timestamp || Date.now(),
-                  isOnline: true,
+                  isOnline: presence.status !== "invisible",
+                  status: presence.status ?? "online",
                 });
               }
             }
@@ -171,7 +177,8 @@ class FriendsListeningService {
   }
 
   public async broadcastCurrentPresence() {
-    if (!this.realtimeChannel || !this.settings.sharingEnabled || !this.settings.enabled) {
+    const userStatus = getUserStatus();
+    if (!this.realtimeChannel || !this.settings.sharingEnabled || !this.settings.enabled || userStatus === "invisible") {
       if (this.realtimeChannel) {
         try {
           await this.realtimeChannel.untrack();
@@ -191,6 +198,7 @@ class FriendsListeningService {
         handle: profile.handle,
         discordHandle: profile.discordHandle,
         avatarUrl: profile.avatarUrl,
+        status: userStatus,
         isPlaying: this.isCurrentlyPlaying,
         track: track
           ? {
@@ -245,7 +253,8 @@ class FriendsListeningService {
           track: livePeer.track,
           context: livePeer.context,
           avatarUrl: livePeer.avatarUrl || custom.avatarUrl,
-          isOnline: true,
+          isOnline: livePeer.isOnline,
+          status: livePeer.status ?? "online",
           timestamp: livePeer.timestamp,
         });
       } else {

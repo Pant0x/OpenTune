@@ -139,7 +139,7 @@ const YOUTUBE_COOKIE_ENCRYPTION_KEY_USER: &str = "youtube-music-cookie-encryptio
 #[cfg(target_os = "macos")]
 const YOUTUBE_COOKIE_ENCRYPTED_FILE: &str = "youtube-music-session-v1.bin";
 const YOUTUBE_LOGIN_WINDOW: &str = "youtube-music-login";
-pub(crate) const YOUTUBE_LOGIN_URL: &str = "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F";
+pub(crate) const YOUTUBE_LOGIN_URL: &str = "https://accounts.google.com/AccountChooser?service=youtube&uilel=3&passive=false&continue=https%3A%2F%2Fmusic.youtube.com%2F";
 /// Storage partition for the sign-in webview, so clearing it cannot touch the app's own.
 ///
 /// `clear_all_browsing_data` is a *profile*-wide operation on every platform — WebView2 calls
@@ -3002,7 +3002,7 @@ async fn sign_in_youtube_music(
      * `upsert_signed_in_account` below finds it by identity and this candidate partition goes
      * unused — cleaned up rather than left as an orphaned directory.
      */
-    let candidate_slot_id = LEGACY_ACCOUNT_SLOT_ID.to_string();
+    let candidate_slot_id = generate_slot_id();
     let window = build_login_window(&app, true, Arc::new(AtomicBool::new(false)), &candidate_slot_id)?;
     eprintln!("[internal][tauri][info] sign_in_youtube_music login window created");
 
