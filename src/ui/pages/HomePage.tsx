@@ -28,6 +28,7 @@ import {
 } from "../../player/myWaveEngine";
 import { getLocalPlaylistItems, subscribeToLocalPlaylists } from "../../player/localPlaylists";
 import { type PlayHistoryEntry, usePlayHistory } from "../../player/playHistory";
+import { friendsListeningService } from "../../lib/friendsListeningService";
 import { useT } from "../settings/i18n";
 
 interface PinnedSectionSpec {
@@ -47,9 +48,10 @@ interface PinnedSectionSpec {
 function isCleanMusicTrack(track: Track | null | undefined): boolean {
   if (!track?.id || !track.title) return false;
   if (typeof track.durationSec === "number" && track.durationSec > 540) return false;
-  if (/\b(top hits|playlist|compilation|full album|\d+\s*hours?|best .* songs|trending songs)\b/i.test(track.title)) {
+  if (/\b(top hits|playlist|compilation|full album|\d+\s*hours?|best .* songs|trending songs|new single|free download|type beat|karaoke|instrumental cover)\b/i.test(track.title)) {
     return false;
   }
+  if (/\*\*/.test(track.title)) return false;
   return true;
 }
 
@@ -93,7 +95,7 @@ const PINNED_SECTIONS: PinnedSectionSpec[] = [
   },
 ];
 
-const HOME_SHELVES_STORAGE_KEY = "opentune_home_shelves_v3";
+const HOME_SHELVES_STORAGE_KEY = "opentune_home_shelves_v4";
 
 interface PersistedHomeShelves {
   shelves: BrowseShelf[];
@@ -576,65 +578,67 @@ export function HomePage({
           void Promise.all(
             missingSections.map(async (sec) => {
               try {
-                // 1. Top picks — community mix of trending songs + trending/new release albums
+                // 1. Top picks — what OpenTune app users listen to the most (live peer activity + most-played tracks & albums)
                 if (sec.id === "trending-songs-for-you") {
-                  const [chartsBrowse, exploreBrowse, exploreReleases] = await Promise.all([
-                    libraryController.getBrowsePage("charts").catch(() => null),
-                    libraryController.getBrowsePage("explore").catch(() => null),
-                    libraryController.getReleases().catch(() => [] as Album[]),
-                  ]);
+                  const friendTracks: Track[] = friendsListeningService
+                    .getFriendsList()
+                    .flatMap((friend) =>
+                      friend.track?.id
+                        ? [
+                            {
+                              id: friend.track.id,
+                              source: "youtube" as const,
+                              title: friend.track.title,
+                              artist: friend.track.artist,
+                              album: friend.track.album,
+                              artworkUrl: friend.track.artworkUrl,
+                            },
+                          ]
+                        : [],
+                    );
 
-                  let trendingTracks: Track[] = [];
-                  const trendingAlbums: Album[] = Array.isArray(exploreReleases) ? [...exploreReleases] : [];
+                  const historyTracks = historyEntries.map((e) => e.track);
+                  const ytRecent = currentLibState.library?.recentlyPlayed ?? [];
+                  const liked = currentLibState.library?.likedSongs ?? [];
 
-                  if (chartsBrowse?.shelves?.length) {
-                    const trackShelf = chartsBrowse.shelves.find((s) => s.tracks && s.tracks.length > 0);
-                    if (trackShelf?.tracks?.length) {
-                      trendingTracks = trackShelf.tracks.filter(isCleanMusicTrack).slice(0, 16);
-                    } else {
-                      const allPlaylists = chartsBrowse.shelves.flatMap((s) => s.playlists || []);
-                      const chartPl =
-                        allPlaylists.find((p) => /trending|top\s*100|top\s*50|hits|charts/i.test(p.title)) ||
-                        allPlaylists[0];
-                      if (chartPl) {
-                        const plTracks = await libraryController.getPlaylistTracks(chartPl).catch(() => []);
-                        trendingTracks = plTracks.filter(isCleanMusicTrack).slice(0, 16);
-                      }
-                    }
-                    for (const s of chartsBrowse.shelves) {
-                      if (s.albums?.length) trendingAlbums.push(...s.albums);
-                    }
+                  // Rank tracks & albums by listening count across app users + local library
+                  const trackFreq = new Map<string, { track: Track; score: number }>();
+                  const bumpTrack = (t: Track, weight: number) => {
+                    if (!isCleanMusicTrack(t)) return;
+                    const existing = trackFreq.get(t.id);
+                    if (existing) existing.score += weight;
+                    else trackFreq.set(t.id, { track: t, score: weight });
+                  };
+                  friendTracks.forEach((t) => bumpTrack(t, 5));
+                  historyTracks.forEach((t) => bumpTrack(t, 2));
+                  ytRecent.forEach((t) => bumpTrack(t, 1.5));
+                  liked.slice(0, 30).forEach((t) => bumpTrack(t, 1));
+
+                  const topUserTracks = Array.from(trackFreq.values())
+                    .sort((a, b) => b.score - a.score)
+                    .map((entry) => entry.track)
+                    .slice(0, 16);
+
+                  // Also rank saved/most-listened albums from the user's library
+                  const albumFreq = new Map<string, { album: Album; score: number }>();
+                  for (const alb of currentLibState.library?.albums ?? []) {
+                    if (!alb?.id) continue;
+                    const normTitle = normalizeTextKey(alb.title);
+                    const plays = currentProfile.albumListenCounts.get(normTitle) ?? 0;
+                    albumFreq.set(alb.id, { album: alb, score: plays + 1 });
                   }
+                  const topUserAlbums = Array.from(albumFreq.values())
+                    .sort((a, b) => b.score - a.score)
+                    .map((entry) => entry.album)
+                    .slice(0, 12);
 
-                  if (exploreBrowse?.shelves?.length) {
-                    if (trendingTracks.length === 0) {
-                      const expTrackShelf =
-                        exploreBrowse.shelves.find(
-                          (s) => s.tracks && s.tracks.length > 0 && /trending|charts|hits|top/i.test(s.title),
-                        ) || exploreBrowse.shelves.find((s) => s.tracks && s.tracks.length > 0);
-                      if (expTrackShelf?.tracks?.length) {
-                        trendingTracks = expTrackShelf.tracks.filter(isCleanMusicTrack).slice(0, 16);
-                      }
-                    }
-                    for (const s of exploreBrowse.shelves) {
-                      if (s.albums?.length) trendingAlbums.push(...s.albums);
-                    }
-                  }
-
-                  const seenAlb = new Set<string>();
-                  const cleanAlbums = trendingAlbums.filter((a) => {
-                    if (!a?.id || seenAlb.has(a.id)) return false;
-                    seenAlb.add(a.id);
-                    return true;
-                  }).slice(0, 16);
-
-                  if (trendingTracks.length > 0 || cleanAlbums.length > 0) {
+                  if (topUserTracks.length > 0 || topUserAlbums.length > 0) {
                     return {
                       sec,
                       shelf: {
                         title: sec.title,
-                        tracks: trendingTracks,
-                        albums: cleanAlbums,
+                        tracks: topUserTracks,
+                        albums: topUserAlbums,
                         playlists: [],
                         artists: [],
                         links: [],
@@ -643,16 +647,16 @@ export function HomePage({
                   }
                 }
 
-                // 2. For you — fresh recommended singles/tracks ONLY (strictly exclude old/history/liked tracks!)
+                // 2. For you — clean recommended singles/tracks from listened artists AND outside/similar artists (no history/old tracks!)
                 if (sec.id === "for-you") {
                   const discoveryArtists = Array.from(
-                    new Set([...outsideArtists.slice(0, 3), ...currentProfile.topArtists.slice(0, 2)]),
+                    new Set([...currentProfile.topArtists.slice(0, 3), ...outsideArtists.slice(0, 2)]),
                   ).slice(0, 4);
 
                   const searchResults = discoveryArtists.length > 0
                     ? await Promise.all(
                         discoveryArtists.map((artistName) =>
-                          searchController.searchCategory(`${artistName} new single`, "song").catch(() => null),
+                          searchController.searchCategory(`${artistName} official audio`, "song").catch(() => null),
                         ),
                       )
                     : [];
@@ -665,6 +669,7 @@ export function HomePage({
                   const freshTracks: Track[] = [];
                   const seenIds = new Set<string>();
                   const seenKeys = new Set<string>();
+                  const perArtist = new Map<string, number>();
                   for (const t of candidateTracks) {
                     if (!isCleanMusicTrack(t)) continue;
                     // Exclude ALL old / history / liked tracks!
@@ -672,6 +677,9 @@ export function HomePage({
                     const tKey = trackIdentityKey(t);
                     if (tKey !== "::" && currentProfile.knownTrackKeys.has(tKey)) continue;
                     if (seenIds.has(t.id) || (tKey !== "::" && seenKeys.has(tKey))) continue;
+                    const artistKey = extractPrimaryArtist(t.artist || "").toLowerCase();
+                    if ((perArtist.get(artistKey) ?? 0) >= 3 && freshTracks.length < 12) continue;
+                    perArtist.set(artistKey, (perArtist.get(artistKey) ?? 0) + 1);
                     seenIds.add(t.id);
                     if (tKey !== "::") seenKeys.add(tKey);
                     freshTracks.push(t);
@@ -928,35 +936,41 @@ export function HomePage({
           />
           <section className="flex flex-col gap-3.5 pt-1">
             <h2 className="text-[22px] font-bold tracking-tight text-foreground">
-              {t("home.top")} <span className="text-primary">{t("home.albums")}</span>
+              Top <span className="text-primary">picks</span>
             </h2>
-            <AlbumGridSkeleton count={6} label="Loading top albums" />
+            <AlbumGridSkeleton count={6} label="Loading top picks" />
           </section>
           <section className="flex flex-col gap-3.5">
             <h2 className="text-[22px] font-bold tracking-tight text-foreground">
-              <AccentHeading text={t("home.quickPicks")} />
+              For <span className="text-primary">you</span>
             </h2>
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-              {Array.from({ length: 9 }).map((_, idx) => (
-                <div
-                  key={idx}
-                  className="flex items-center gap-3 rounded-xl bg-white/[0.03] px-2.5 py-2 animate-pulse"
-                >
-                  <div className="size-11 shrink-0 rounded-lg bg-white/[0.06]" />
-                  <div className="flex flex-1 flex-col gap-1.5">
-                    <div className="h-3 w-3/5 rounded bg-white/[0.08]" />
-                    <div className="h-2.5 w-2/5 rounded bg-white/[0.05]" />
-                  </div>
-                </div>
-              ))}
-            </div>
+            <AlbumGridSkeleton count={6} label="Loading for you" />
+          </section>
+          <section className="flex flex-col gap-3.5">
+            <h2 className="text-[22px] font-bold tracking-tight text-foreground">
+              <AccentHeading text={t("home.albumsForYou")} />
+            </h2>
+            <AlbumGridSkeleton count={6} label="Loading albums for you" />
           </section>
           {isLoadingHomeShelves && (
             <section className="flex flex-col gap-3.5">
               <h2 className="text-[22px] font-bold tracking-tight text-foreground">
-                Jump <span className="text-primary">back in</span>
+                <AccentHeading text={t("home.quickPicks")} />
               </h2>
-              <AlbumGridSkeleton count={6} label="Loading recommendations" />
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                {Array.from({ length: 9 }).map((_, idx) => (
+                  <div
+                    key={idx}
+                    className="flex items-center gap-3 rounded-xl bg-white/[0.03] px-2.5 py-2 animate-pulse"
+                  >
+                    <div className="size-11 shrink-0 rounded-lg bg-white/[0.06]" />
+                    <div className="flex flex-1 flex-col gap-1.5">
+                      <div className="h-3 w-3/5 rounded bg-white/[0.08]" />
+                      <div className="h-2.5 w-2/5 rounded bg-white/[0.05]" />
+                    </div>
+                  </div>
+                ))}
+              </div>
             </section>
           )}
         </div>
@@ -1081,8 +1095,8 @@ function HomeFeaturedLayout({
   onOpenAlbum,
   onOpenArtist: _onOpenArtist,
   onOpenPlaylist,
-  onOpenReleases,
-  onOpenBrowse,
+  onOpenReleases: _onOpenReleases,
+  onOpenBrowse: _onOpenBrowse,
   onOpenHistory,
 }: {
   shelves: BrowseShelf[];
@@ -1203,16 +1217,14 @@ function HomeFeaturedLayout({
   // 3. Albums for you (replaces Top Albums): recommended albums/EPs + listened artist albums (<= 3 songs heard)
   const albumsForYou = useMemo(() => {
     const primary = shelves.find((s) => /albums for you/i.test(s.title))?.albums ?? [];
-    const fallback = shelves.flatMap((s) => s.albums).filter((a) => !primary.some((p) => p.id === a.id));
-    return [...primary, ...fallback].slice(0, 16);
+    return primary.slice(0, 16);
   }, [shelves]);
 
-  // 4. Quick picks (3x3 compact grid): mix of ALL of those (For you + Top picks + related/wave + history)
+  // 4. Quick picks (3x3 compact grid): mix of For you + related/wave + history (Top picks excluded)
   const quickPicksTracks = useMemo(() => {
     const qp = shelves.find((s) => /quick picks|listening right now/i.test(s.title))?.tracks ?? [];
-    const tp = shelves.find((s) => /^top picks$|^trending/i.test(s.title.trim()))?.tracks ?? [];
     const hist = historyEntries.map((e) => e.track);
-    const lists = [forYouTracks, qp, tp, waveTracks, hist];
+    const lists = [forYouTracks, qp, waveTracks, hist];
     const seen = new Set<string>();
     const out: Track[] = [];
     for (let i = 0; i < 18 && out.length < 27; i++) {
@@ -1290,15 +1302,6 @@ function HomeFeaturedLayout({
               >
                 <ArrowRightIcon size={13} />
               </button>
-              {(onOpenReleases || onOpenBrowse) && (
-                <button
-                  type="button"
-                  onClick={() => (onOpenReleases ? onOpenReleases() : onOpenBrowse?.())}
-                  className="ml-1 rounded-full bg-white/[0.06] px-3 py-1 text-xs font-medium text-muted-foreground hover:bg-white/[0.12] hover:text-foreground transition cursor-pointer"
-                >
-                  {t("home.seeAll")}
-                </button>
-              )}
             </div>
           </div>
 

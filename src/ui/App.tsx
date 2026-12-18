@@ -1253,7 +1253,7 @@ export default function App() {
 
   const handleOpenReleases = () => {
     playerUIStore.setLyricsOpen(false);
-    navigateToView({ view: "releases", title: "Releases" });
+    navigateToView({ view: "home", title: "Home" });
   };
 
   const finishOnboarding = () => {
