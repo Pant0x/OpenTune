@@ -510,7 +510,7 @@ export function PlaylistContextMenuProvider({
               <span>Share playlist</span>
             </button>
           )}
-          {playlist && (
+          {playlist && playlist.id !== "LM" && playlist.id !== "VLLM" && playlist.kind !== "liked-songs" && (
             <button
               type="button"
               role="menuitem"
@@ -598,7 +598,7 @@ export function PlaylistContextMenuProvider({
               <span>Refresh from folder</span>
             </button>
           )}
-          {playlist && (
+          {playlist && playlist.id !== "LM" && playlist.id !== "VLLM" && playlist.kind !== "liked-songs" && (
             <button
               type="button"
               role="menuitem"

@@ -5,6 +5,7 @@ import {
   CheckIcon,
   CloseIcon,
   DiscordIcon,
+  HeartActiveIcon,
   MusicNoteIcon,
   PencilIcon,
   PlayActiveIcon,
@@ -52,6 +53,7 @@ export type ProfileModuleId =
   | "recent"
   | "top-artists"
   | "top-tracks"
+  | "liked-songs"
   | "pinned-playlists"
   | "saved-releases"
   | "now-playing";
@@ -69,6 +71,7 @@ const ALL_MODULES: ProfileModuleId[] = [
   "recent",
   "top-artists",
   "top-tracks",
+  "liked-songs",
   "pinned-playlists",
   "saved-releases",
   "now-playing",
@@ -176,6 +179,7 @@ const MODULE_LABELS: Record<ProfileModuleId, string> = {
   "recent": "Recent",
   "top-artists": "Top artists",
   "top-tracks": "Top tracks",
+  "liked-songs": "Liked Songs",
   "pinned-playlists": "Pinned playlists",
   "saved-releases": "Saved Releases",
   "now-playing": "Now Playing",
@@ -461,16 +465,27 @@ export function ProfilePopupModal({
     return out;
   }, [playerState.history, libraryState.library?.recentlyPlayed]);
 
-  // Top artists & top tracks computed from local history + liked/recent pool
-  const { topArtists, topTracks, totalMinutes } = useMemo(() => {
-    const pool = [
+  // Top artists, top tracks & top liked songs (most listened + liked) computed from history + liked pool
+  const { topArtists, topTracks, topLikedTracks, totalMinutes } = useMemo(() => {
+    const likedList = libraryState.library?.likedSongs ?? [];
+    const likedIdSet = new Set(likedList.map((t) => t.id));
+    const historyPool = [
       ...playerState.history,
       ...(libraryState.library?.recentlyPlayed ?? []),
-      ...(libraryState.library?.likedSongs ?? []),
+    ];
+    const pool = [
+      ...historyPool,
+      ...likedList,
     ];
     const artistCounts = new Map<string, { id?: string; name: string; count: number; artworkUrl?: string }>();
     const trackCounts = new Map<string, { track: Track; count: number }>();
+    const historyCounts = new Map<string, number>();
     let totalSec = 0;
+
+    for (const track of historyPool) {
+      if (!track?.id) continue;
+      historyCounts.set(track.id, (historyCounts.get(track.id) ?? 0) + 1);
+    }
 
     for (const track of pool) {
       if (!track?.id) continue;
@@ -512,33 +527,47 @@ export function ProfilePopupModal({
       .slice(0, 5)
       .map((entry) => entry.track);
 
+    const sortedLiked = likedList
+      .filter((t) => Boolean(t?.id) && likedIdSet.has(t.id))
+      .map((track, idx) => ({
+        track,
+        plays: historyCounts.get(track.id) ?? 0,
+        idx,
+      }))
+      .sort((a, b) => {
+        if (b.plays !== a.plays) return b.plays - a.plays;
+        return a.idx - b.idx;
+      })
+      .slice(0, 5)
+      .map((entry) => entry.track);
+
     return {
       topArtists: sortedArtists,
       topTracks: sortedTracks,
+      topLikedTracks: sortedLiked,
       totalMinutes: Math.max(1, Math.round(totalSec / 60)),
     };
   }, [playerState.history, libraryState.library?.recentlyPlayed, libraryState.library?.likedSongs]);
 
   const availablePlaylists = useMemo<Playlist[]>(() => {
-    const liked: Playlist = libraryState.library?.likedSongsPlaylist ?? {
-      id: "LM",
-      title: "Liked Songs",
-      owner: "You",
-      kind: "liked-songs",
-    };
     const remote = (libraryState.library?.playlists ?? []).filter(
-      (p) => p.id !== "SE" && !p.id.startsWith("MPSP") && p.id !== "LM" && p.kind !== "liked-songs",
+      (p) =>
+        p.id !== "SE" &&
+        !p.id.startsWith("MPSP") &&
+        p.id !== "LM" &&
+        p.id !== "VLLM" &&
+        p.kind !== "liked-songs",
     );
     const seen = new Set<string>();
     const out: Playlist[] = [];
-    for (const pl of [liked, ...localPlaylists, ...remote]) {
+    for (const pl of [...localPlaylists, ...remote]) {
       const norm = pl.id.replace(/^VL/, "");
-      if (!pl.id || seen.has(norm)) continue;
+      if (!pl.id || norm === "LM" || pl.kind === "liked-songs" || seen.has(norm)) continue;
       seen.add(norm);
       out.push(pl);
     }
     return out;
-  }, [localPlaylists, libraryState.library?.playlists, libraryState.library?.likedSongsPlaylist]);
+  }, [localPlaylists, libraryState.library?.playlists]);
 
   const playlists = useMemo(() => {
     const out: Playlist[] = [];
@@ -798,6 +827,57 @@ export function ProfilePopupModal({
             ) : (
               <div className="flex flex-col gap-1.5">
                 {topTracks.map((t, i) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => void playerController.loadTrack(t)}
+                    title={`Play ${t.title}`}
+                    className="group/item flex w-full items-center gap-3 rounded-xl px-1.5 py-1.5 text-left transition-colors hover:bg-white/[0.07] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <span className="w-3.5 text-xs font-medium text-muted-foreground tabular-nums">{i + 1}</span>
+                    <span className="relative size-9 shrink-0 overflow-hidden rounded-lg">
+                      <TrackArtwork
+                        artworkUrl={t.artworkUrl}
+                        resolveReleaseFor={t}
+                        size={36}
+                        preferProxy
+                        className="size-9 rounded-lg"
+                        iconSize={15}
+                      />
+                      <span className="absolute inset-0 grid place-items-center bg-black/55 opacity-0 transition-opacity group-hover/item:opacity-100">
+                        <PlayActiveIcon size={14} className="text-white" />
+                      </span>
+                    </span>
+                    <div className="flex min-w-0 flex-col">
+                      <span className="truncate text-[13px] font-medium text-foreground group-hover/item:text-primary transition-colors">{t.title}</span>
+                      <span className="truncate text-xs text-muted-foreground">{t.artist}</span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+
+        {id === "liked-songs" && (
+          <>
+            <div className="flex items-center justify-between gap-2 pr-10">
+              <div className="flex items-center gap-1.5">
+                <span className="grid size-4 place-items-center rounded bg-[radial-gradient(circle_at_25%_20%,#ef4444_0%,#991b1b_65%,#450a0a_100%)] text-white">
+                  <HeartActiveIcon size={9} />
+                </span>
+                <span className="text-xs font-semibold text-foreground">Liked Songs</span>
+                <span className="text-[11px] text-muted-foreground">Most played</span>
+              </div>
+              <span className="text-xs font-semibold text-foreground tabular-nums">
+                {libraryState.library?.likedSongs?.length ?? 0}
+              </span>
+            </div>
+            {topLikedTracks.length === 0 ? (
+              <p className="py-4 text-center text-xs text-muted-foreground">No liked songs yet.</p>
+            ) : (
+              <div className="flex flex-col gap-1.5">
+                {topLikedTracks.map((t, i) => (
                   <button
                     key={t.id}
                     type="button"

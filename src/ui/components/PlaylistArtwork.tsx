@@ -15,6 +15,7 @@ import {
   PLAYLIST_ARTWORK_CHANGED_EVENT,
   type PlaylistArtworkChangeDetail,
 } from "../../player/playlistArtwork";
+import { HeartActiveIcon } from "@/ui/icons";
 import { TrackArtwork } from "./TrackArtwork";
 
 // Red (Liked), Grey (History), and Teal/Green (On this device) quadrant fills for <4-track grids.
@@ -139,6 +140,20 @@ export function PlaylistArtwork({
     }
     return [];
   }, [externalTracks, isLocal, playlist, scannedTracks, localRev]);
+
+  // 0. Liked Songs always uses the red heart badge (matching the sidebar)
+  if (playlist.id === "LM" || playlist.id === "VLLM" || playlist.kind === "liked-songs") {
+    return (
+      <div
+        className={cn(
+          "flex size-full items-center justify-center bg-[radial-gradient(circle_at_25%_20%,#ef4444_0%,#991b1b_55%,#450a0a_100%)] text-white select-none",
+          className,
+        )}
+      >
+        <HeartActiveIcon size={Math.max(14, Math.round(iconSize * 0.95))} />
+      </div>
+    );
+  }
 
   // 1. Custom cover art takes priority
   if (customCoverUrl) {

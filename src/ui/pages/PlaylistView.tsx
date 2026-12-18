@@ -1095,7 +1095,7 @@ export function PlaylistView({ playlist, playerController, libraryController, on
                 </button>
               </Tooltip>
 
-              {!isSharedPlaylistView && (
+              {!isSharedPlaylistView && playlist?.id !== "LM" && playlist?.id !== "VLLM" && playlist?.kind !== "liked-songs" && (
                 <Tooltip
                   content={
                     pinFeedback

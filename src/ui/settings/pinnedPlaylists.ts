@@ -19,11 +19,18 @@ function normalizePlaylistId(id: string): string {
   return id.replace(/^VL/, "");
 }
 
+function isExcludedPinnedId(id: string): boolean {
+  const norm = normalizePlaylistId(id).trim().toUpperCase();
+  return !norm || norm === "LM";
+}
+
 let cached: string[] | null = null;
 
 function readIds(): string[] {
   if (cached === null) {
-    cached = (readLocalJsonSetting<string[]>(STORAGE_KEY, isIdList) ?? EMPTY).slice(0, MAX_PINNED_PLAYLISTS);
+    cached = (readLocalJsonSetting<string[]>(STORAGE_KEY, isIdList) ?? EMPTY)
+      .filter((id) => !isExcludedPinnedId(id))
+      .slice(0, MAX_PINNED_PLAYLISTS);
   }
   return cached;
 }
@@ -33,7 +40,7 @@ function writeIds(ids: string[]): void {
   const seen = new Set<string>();
   for (const id of ids) {
     const trimmed = id.trim();
-    if (!trimmed) continue;
+    if (!trimmed || isExcludedPinnedId(trimmed)) continue;
     const norm = normalizePlaylistId(trimmed);
     if (seen.has(norm)) continue;
     seen.add(norm);
@@ -78,6 +85,9 @@ export function isPlaylistPinned(playlistId: string): boolean {
 }
 
 export function pinPlaylist(playlistId: string): { pinned: boolean; limitReached: boolean } {
+  if (isExcludedPinnedId(playlistId)) {
+    return { pinned: false, limitReached: false };
+  }
   const current = readIds();
   const norm = normalizePlaylistId(playlistId);
   if (current.some((id) => normalizePlaylistId(id) === norm)) {
