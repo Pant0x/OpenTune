@@ -26,7 +26,9 @@ const EMPTY_QUADRANT_STYLES = [
 
 function isCustomPlaylistArtworkUrl(url?: string | null): url is string {
   if (!url?.trim()) return false;
+  if (url === playlistPlaceholder) return false;
   if (url.endsWith("playlistplaceholder.svg") || url.includes("playlistplaceholder")) return false;
+  if (url.startsWith("data:image/svg+xml")) return false;
   if (url.startsWith("dynamic:")) return false;
   return true;
 }

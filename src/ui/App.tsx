@@ -803,6 +803,25 @@ export default function App() {
     }
   }, [playerState.currentTrack, playerUIState.isLyricsOpen, playerUIState.isNowPlayingFullscreen]);
 
+  useEffect(() => {
+    const normalizePlaylistId = (id: string) => id.replace(/^VL/, "");
+    const handlePlaylistDeleted = (event: Event) => {
+      const deletedId = (event as CustomEvent<{ playlistId?: string }>).detail?.playlistId;
+      if (!deletedId) return;
+      const targetNorm = normalizePlaylistId(deletedId);
+      const matchesDeleted = (state: AppViewState) =>
+        state.view === "playlist" && Boolean(state.playlist?.id) && normalizePlaylistId(state.playlist!.id) === targetNorm;
+
+      setNavigationHistory((prev) => prev.filter((item) => !matchesDeleted(item)));
+      setForwardHistory((prev) => prev.filter((item) => !matchesDeleted(item)));
+      setCurrentView((current) =>
+        matchesDeleted(current) ? { title: "Library", view: "library" } : current,
+      );
+    };
+    window.addEventListener("opentune:playlist-deleted", handlePlaylistDeleted);
+    return () => window.removeEventListener("opentune:playlist-deleted", handlePlaylistDeleted);
+  }, []);
+
   const handleNavigateAlbum = (album: Album) => {
     playerUIStore.setLyricsOpen(false);
     playerUIStore.setNowPlayingFullscreen(false);
@@ -2042,6 +2061,7 @@ export default function App() {
         onNavigateReleases={handleOpenReleases}
         onNavigatePlaylist={handleNavigatePlaylist}
         onNavigateAlbum={handleNavigateAlbum}
+        onNavigateArtist={(artist) => handleNavigateArtist(artist)}
       />
     </div>
     </PlaylistContextMenuProvider>

@@ -1,7 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Playlist, Track, TrackPage } from "../datasource/types";
 import { getAppSetting, setAppSetting } from "../internal/appSettings";
-import playlistPlaceholder from "../../assets/img/playlistplaceholder.svg";
 
 const STORAGE_KEY = "ytc-local-playlists-v1";
 const LOCAL_PLAYLIST_TRACKS_STORAGE_KEY = "ytc-local-playlist-tracks-v1";
@@ -415,7 +414,7 @@ export function localPlaylistToPlaylist(playlist: LocalPlaylist): Playlist {
       ? (playlist.artworkPath.startsWith("http")
           ? playlist.artworkPath
           : `${LOCAL_IMAGE_PREFIX}${playlist.artworkPath}`)
-      : playlistPlaceholder,
+      : undefined,
   };
 }
 

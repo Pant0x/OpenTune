@@ -707,6 +707,7 @@ export function PlaylistView({ playlist, playerController, libraryController, on
       playlist?.artworkUrl
       && !playlist.artworkUrl.endsWith("playlistplaceholder.svg")
       && !playlist.artworkUrl.includes("playlistplaceholder")
+      && !playlist.artworkUrl.startsWith("data:image/svg+xml")
       && !playlist.artworkUrl.startsWith("dynamic:")
     );
   }, [playlist?.artworkUrl]);
@@ -1004,7 +1005,7 @@ export function PlaylistView({ playlist, playerController, libraryController, on
             </div>
           }
           meta={formatCollectionMeta(tracks, hasMoreTracks)}
-          artworkUrl={effectiveArtwork ?? (dynamicPlaylistArtworks.length > 0 ? dynamicPlaylistArtworks[0] : playlist.artworkUrl)}
+          artworkUrl={effectiveArtwork ?? (dynamicPlaylistArtworks.length > 0 ? dynamicPlaylistArtworks[0] : undefined)}
           artworkVariant="playlist"
           artworkSlot={isLikedSongs ? (
             <CollectionIconTile

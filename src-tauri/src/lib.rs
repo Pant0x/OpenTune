@@ -139,7 +139,7 @@ const YOUTUBE_COOKIE_ENCRYPTION_KEY_USER: &str = "youtube-music-cookie-encryptio
 #[cfg(target_os = "macos")]
 const YOUTUBE_COOKIE_ENCRYPTED_FILE: &str = "youtube-music-session-v1.bin";
 const YOUTUBE_LOGIN_WINDOW: &str = "youtube-music-login";
-pub(crate) const YOUTUBE_LOGIN_URL: &str = "https://accounts.google.com/AccountChooser?service=youtube&uilel=3&passive=false&continue=https%3A%2F%2Fmusic.youtube.com%2F";
+pub(crate) const YOUTUBE_LOGIN_URL: &str = "https://www.youtube.com/signin?action_handle_signin=true&app=desktop&next=https%3A%2F%2Fmusic.youtube.com%2F";
 /// Storage partition for the sign-in webview, so clearing it cannot touch the app's own.
 ///
 /// `clear_all_browsing_data` is a *profile*-wide operation on every platform — WebView2 calls
@@ -2846,14 +2846,20 @@ fn remove_login_partition(app: &tauri::AppHandle, slot_id: &str) {
     if slot_id == LEGACY_ACCOUNT_SLOT_ID {
         return;
     }
-    let Ok(window) = build_login_window(app, false, Arc::new(AtomicBool::new(false)), slot_id) else {
-        return;
-    };
-    let _ = window.clear_all_browsing_data();
-    // The clear is asynchronous underneath and reports through a handler nobody waits on;
-    // closing the webview out from under it can leave the partition half-cleared.
-    thread::sleep(Duration::from_millis(750));
-    let _ = window.close();
+    // Delete the isolated slot directory without spawning another WebviewWindow
+    // (creating a second WebView2 window on cancel/close caused a phantom window flash).
+    #[cfg(not(target_os = "macos"))]
+    if let Ok(local_dir) = app.path().app_local_data_dir() {
+        let dir = local_dir.join(login_partition_directory_name(slot_id));
+        std::thread::spawn(move || {
+            for delay_ms in [250_u64, 750, 1500] {
+                std::thread::sleep(Duration::from_millis(delay_ms));
+                if !dir.exists() || std::fs::remove_dir_all(&dir).is_ok() {
+                    break;
+                }
+            }
+        });
+    }
 }
 
 /// The session cookie as the login webview currently holds it, if it holds one at all.
@@ -3102,6 +3108,10 @@ async fn refresh_youtube_music_cookie(
         eprintln!("[internal][tauri][info] refresh_youtube_music_cookie no active account to renew");
         return Ok(None);
     };
+    if app.get_webview_window(YOUTUBE_LOGIN_WINDOW).is_some() {
+        eprintln!("[internal][tauri][info] refresh_youtube_music_cookie skipped while login window open");
+        return Ok(None);
+    }
 
     let loaded = Arc::new(AtomicBool::new(false));
     let window = build_login_window(&app, false, loaded.clone(), &active_slot_id)?;

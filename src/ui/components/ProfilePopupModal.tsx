@@ -34,9 +34,9 @@ import {
   buildOpenTuneProfileLink,
   type OpenTuneProfileLink,
 } from "../../datasource/youtube/links";
-import { useSpotifyTrackCover } from "../../services/SpotifyService";
+import { useSpotifyArtistAvatar, useSpotifyTrackCover } from "../../services/SpotifyService";
 import { isVideoThumbnailUrl } from "../../datasource/youtube/artwork";
-import type { Album, Playlist, Track } from "../../datasource/types";
+import type { Album, Artist, Playlist, Track } from "../../datasource/types";
 import { PlaylistArtwork } from "./PlaylistArtwork";
 import { TrackArtwork } from "./TrackArtwork";
 import { UserStatusBadge, UserStatusMenu } from "./UserStatusBadge";
@@ -186,6 +186,33 @@ interface ProfilePopupModalProps {
   onNavigateReleases?: () => void;
   onNavigatePlaylist?: (playlist: Playlist) => void;
   onNavigateAlbum?: (album: Album) => void;
+  onNavigateArtist?: (artist: Artist) => void;
+}
+
+function ProfileTopArtistAvatar({
+  name,
+  fallbackUrl,
+  size,
+  className,
+  iconSize,
+}: {
+  name: string;
+  fallbackUrl?: string;
+  size: number;
+  className: string;
+  iconSize: number;
+}) {
+  const avatarUrl = useSpotifyArtistAvatar(name, fallbackUrl);
+  return (
+    <TrackArtwork
+      artworkUrl={avatarUrl}
+      size={size}
+      variant="artist"
+      preferProxy
+      className={className}
+      iconSize={iconSize}
+    />
+  );
 }
 
 export function ProfilePopupModal({
@@ -196,6 +223,7 @@ export function ProfilePopupModal({
   onNavigateReleases,
   onNavigatePlaylist,
   onNavigateAlbum,
+  onNavigateArtist,
 }: ProfilePopupModalProps) {
   const { profile: cloudProfile, updateUsername, updateAvatarUrl } = useAuthProfile();
   const { friends, addFriend, removeFriendByTarget, hasFriend } = useFriendsActivity();
@@ -423,7 +451,7 @@ export function ProfilePopupModal({
       ...(libraryState.library?.recentlyPlayed ?? []),
       ...(libraryState.library?.likedSongs ?? []),
     ];
-    const artistCounts = new Map<string, { name: string; count: number; artworkUrl?: string }>();
+    const artistCounts = new Map<string, { id?: string; name: string; count: number; artworkUrl?: string }>();
     const trackCounts = new Map<string, { track: Track; count: number }>();
     let totalSec = 0;
 
@@ -437,16 +465,25 @@ export function ProfilePopupModal({
         trackCounts.set(track.id, { track, count: 1 });
       }
 
-      const artistName = (track.artist || "Unknown Artist").split(/[,&]/)[0]?.trim() || "Unknown Artist";
+      const primaryArtist = track.artists?.[0];
+      const artistName = primaryArtist?.name?.trim() || (track.artist || "Unknown Artist").split(/[,&]/)[0]?.trim() || "Unknown Artist";
       const key = artistName.toLowerCase();
       const existingArtist = artistCounts.get(key);
       if (existingArtist) {
         existingArtist.count += 1;
+        if (!existingArtist.id && primaryArtist?.id) {
+          existingArtist.id = primaryArtist.id;
+        }
         if (!existingArtist.artworkUrl && track.artworkUrl) {
           existingArtist.artworkUrl = track.artworkUrl;
         }
       } else {
-        artistCounts.set(key, { name: artistName, count: 1, artworkUrl: track.artworkUrl });
+        artistCounts.set(key, {
+          id: primaryArtist?.id,
+          name: artistName,
+          count: 1,
+          artworkUrl: track.artworkUrl,
+        });
       }
     }
 
@@ -592,35 +629,35 @@ export function ProfilePopupModal({
             {recentTracks.length === 0 ? (
               <p className="py-4 text-center text-xs text-muted-foreground">No recent tracks played yet.</p>
             ) : (
-              <div className="flex flex-col gap-1">
+              <div className="flex flex-col gap-1.5">
                 {recentTracks.map((t, i) => (
                   <button
                     key={t.id}
                     type="button"
                     onClick={() => void playerController.loadTrack(t)}
                     title={`Play ${t.title}`}
-                    className="group/item flex w-full items-center justify-between gap-2.5 rounded-xl px-1.5 py-1 text-left transition-colors hover:bg-white/[0.07] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="group/item flex w-full items-center justify-between gap-3 rounded-xl px-1.5 py-1.5 text-left transition-colors hover:bg-white/[0.07] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <span className="relative size-8 shrink-0 overflow-hidden rounded-md">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span className="relative size-9 shrink-0 overflow-hidden rounded-lg">
                         <TrackArtwork
                           artworkUrl={t.artworkUrl}
                           resolveReleaseFor={t}
-                          size={32}
+                          size={36}
                           preferProxy
-                          className="size-8 rounded-md"
-                          iconSize={14}
+                          className="size-9 rounded-lg"
+                          iconSize={15}
                         />
                         <span className="absolute inset-0 grid place-items-center bg-black/55 opacity-0 transition-opacity group-hover/item:opacity-100">
-                          <PlayActiveIcon size={13} className="text-white" />
+                          <PlayActiveIcon size={14} className="text-white" />
                         </span>
                       </span>
                       <div className="flex min-w-0 flex-col">
-                        <span className="truncate text-xs font-medium text-foreground group-hover/item:text-primary transition-colors">{t.title}</span>
-                        <span className="truncate text-[11px] text-muted-foreground">{t.artist}</span>
+                        <span className="truncate text-[13px] font-medium text-foreground group-hover/item:text-primary transition-colors">{t.title}</span>
+                        <span className="truncate text-xs text-muted-foreground">{t.artist}</span>
                       </div>
                     </div>
-                    <span className="shrink-0 text-[10px] text-muted-foreground">
+                    <span className="shrink-0 text-[11px] text-muted-foreground">
                       {i === 0 ? "recent" : `${i + 1}h`}
                     </span>
                   </button>
@@ -639,32 +676,61 @@ export function ProfilePopupModal({
             {topArtists.length === 0 ? (
               <p className="py-4 text-center text-xs text-muted-foreground">Listen to music to build your top artists.</p>
             ) : (
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+              <div className="flex items-center justify-between gap-3.5">
+                <div className="flex min-w-0 flex-1 flex-col gap-1">
                   {topArtists.map((artist, i) => (
-                    <div key={artist.name} className="flex items-center gap-2 text-xs">
-                      <span className="w-3 text-[11px] font-medium text-muted-foreground tabular-nums">{i + 1}</span>
-                      <TrackArtwork
-                        artworkUrl={artist.artworkUrl}
-                        size={20}
-                        variant="artist"
-                        className="size-5 rounded-full shrink-0"
-                        iconSize={10}
+                    <button
+                      key={artist.name}
+                      type="button"
+                      onClick={() => {
+                        onNavigateArtist?.({
+                          id: artist.id || "",
+                          name: artist.name,
+                          artworkUrl: artist.artworkUrl,
+                        });
+                        onClose();
+                      }}
+                      title={`Open ${artist.name}`}
+                      className="group/artist flex w-full items-center gap-2.5 rounded-xl px-1.5 py-1 text-left transition-colors hover:bg-white/[0.07] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <span className="w-3.5 text-xs font-medium text-muted-foreground tabular-nums">{i + 1}</span>
+                      <ProfileTopArtistAvatar
+                        name={artist.name}
+                        fallbackUrl={artist.artworkUrl}
+                        size={28}
+                        className="size-7 rounded-full shrink-0"
+                        iconSize={13}
                       />
-                      <span className="truncate font-medium text-foreground">{artist.name}</span>
-                    </div>
+                      <span className="truncate text-[13px] font-medium text-foreground group-hover/artist:text-primary transition-colors">
+                        {artist.name}
+                      </span>
+                    </button>
                   ))}
                 </div>
-                <div className="grid grid-cols-2 gap-1.5 shrink-0">
+                <div className="grid grid-cols-2 gap-2 shrink-0">
                   {topArtists.slice(0, 4).map((artist) => (
-                    <TrackArtwork
+                    <button
                       key={`art-${artist.name}`}
-                      artworkUrl={artist.artworkUrl}
-                      size={40}
-                      variant="artist"
-                      className="size-10 rounded-full"
-                      iconSize={16}
-                    />
+                      type="button"
+                      onClick={() => {
+                        onNavigateArtist?.({
+                          id: artist.id || "",
+                          name: artist.name,
+                          artworkUrl: artist.artworkUrl,
+                        });
+                        onClose();
+                      }}
+                      title={`Open ${artist.name}`}
+                      className="rounded-full transition-transform hover:scale-105 active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <ProfileTopArtistAvatar
+                        name={artist.name}
+                        fallbackUrl={artist.artworkUrl}
+                        size={48}
+                        className="size-12 rounded-full"
+                        iconSize={18}
+                      />
+                    </button>
                   ))}
                 </div>
               </div>
@@ -684,32 +750,32 @@ export function ProfilePopupModal({
             {topTracks.length === 0 ? (
               <p className="py-4 text-center text-xs text-muted-foreground">No listening history yet.</p>
             ) : (
-              <div className="flex flex-col gap-1">
+              <div className="flex flex-col gap-1.5">
                 {topTracks.map((t, i) => (
                   <button
                     key={t.id}
                     type="button"
                     onClick={() => void playerController.loadTrack(t)}
                     title={`Play ${t.title}`}
-                    className="group/item flex w-full items-center gap-2.5 rounded-xl px-1.5 py-1 text-left transition-colors hover:bg-white/[0.07] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="group/item flex w-full items-center gap-3 rounded-xl px-1.5 py-1.5 text-left transition-colors hover:bg-white/[0.07] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    <span className="w-3 text-[11px] font-medium text-muted-foreground tabular-nums">{i + 1}</span>
-                    <span className="relative size-8 shrink-0 overflow-hidden rounded-md">
+                    <span className="w-3.5 text-xs font-medium text-muted-foreground tabular-nums">{i + 1}</span>
+                    <span className="relative size-9 shrink-0 overflow-hidden rounded-lg">
                       <TrackArtwork
                         artworkUrl={t.artworkUrl}
                         resolveReleaseFor={t}
-                        size={32}
+                        size={36}
                         preferProxy
-                        className="size-8 rounded-md"
-                        iconSize={14}
+                        className="size-9 rounded-lg"
+                        iconSize={15}
                       />
                       <span className="absolute inset-0 grid place-items-center bg-black/55 opacity-0 transition-opacity group-hover/item:opacity-100">
-                        <PlayActiveIcon size={13} className="text-white" />
+                        <PlayActiveIcon size={14} className="text-white" />
                       </span>
                     </span>
                     <div className="flex min-w-0 flex-col">
-                      <span className="truncate text-xs font-medium text-foreground group-hover/item:text-primary transition-colors">{t.title}</span>
-                      <span className="truncate text-[11px] text-muted-foreground">{t.artist}</span>
+                      <span className="truncate text-[13px] font-medium text-foreground group-hover/item:text-primary transition-colors">{t.title}</span>
+                      <span className="truncate text-xs text-muted-foreground">{t.artist}</span>
                     </div>
                   </button>
                 ))}

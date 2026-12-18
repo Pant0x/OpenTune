@@ -1041,10 +1041,17 @@ export class LibraryController {
   async deletePlaylist(playlist: Playlist): Promise<void> {
     if (isLocalPlaylist(playlist)) {
       deleteLocalPlaylist(playlist.id);
-      return;
+    } else {
+      setLocalPlaylistSaved(playlist, false);
+      this.setState({ library: this.buildMergedLibrarySnapshot() });
     }
-    setLocalPlaylistSaved(playlist, false);
-    this.setState({ library: this.buildMergedLibrarySnapshot() });
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("opentune:playlist-deleted", {
+          detail: { playlistId: playlist.id },
+        }),
+      );
+    }
   }
 
   /**
