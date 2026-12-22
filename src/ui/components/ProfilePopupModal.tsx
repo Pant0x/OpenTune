@@ -692,7 +692,7 @@ export function ProfilePopupModal({
         <button
           type="button"
           onClick={() => moveModule(id, isVisible ? "hidden" : "visible")}
-          className="absolute top-3 right-3 z-10 rounded-full border border-white/10 bg-[#1e1e22] px-2.5 py-0.5 text-[10px] font-semibold text-zinc-200 opacity-0 transition-opacity group-hover/mod:opacity-100 hover:bg-white/15 hover:text-white cursor-pointer"
+          className="absolute top-3 right-3 z-10 inline-flex min-w-[3rem] items-center justify-center whitespace-nowrap rounded-full border border-white/10 bg-[#1e1e22] px-2.5 py-0.5 text-[10px] font-semibold text-zinc-200 opacity-0 transition-opacity group-hover/mod:opacity-100 focus-visible:opacity-100 hover:bg-white/15 hover:text-white cursor-pointer"
           title={isVisible ? "Move back to Hidden" : "Show on profile"}
         >
           {isVisible ? "Hide" : "Show"}
@@ -700,7 +700,7 @@ export function ProfilePopupModal({
 
         {id === "recent" && (
           <>
-            <div className="text-xs font-semibold text-foreground">Recent</div>
+            <div className="truncate pr-20 text-xs font-semibold text-foreground">Recent</div>
             {recentTracks.length === 0 ? (
               <p className="py-4 text-center text-xs text-muted-foreground">No recent tracks played yet.</p>
             ) : (
@@ -744,9 +744,9 @@ export function ProfilePopupModal({
 
         {id === "top-artists" && (
           <>
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-xs font-semibold text-foreground">Top artists</span>
-              <span className="text-[11px] text-muted-foreground">Month</span>
+            <div className="flex min-w-0 items-baseline gap-1.5 pr-20">
+              <span className="truncate text-xs font-semibold text-foreground">Top artists</span>
+              <span className="shrink-0 text-[11px] text-muted-foreground">Month</span>
             </div>
             {topArtists.length === 0 ? (
               <p className="py-4 text-center text-xs text-muted-foreground">Listen to music to build your top artists.</p>
@@ -815,12 +815,12 @@ export function ProfilePopupModal({
 
         {id === "top-tracks" && (
           <>
-            <div className="flex items-center justify-between gap-2 pr-16">
-              <div className="flex items-baseline gap-1.5">
-                <span className="text-xs font-semibold text-foreground">Top tracks</span>
-                <span className="text-[11px] text-muted-foreground">Month</span>
+            <div className="flex min-w-0 items-center justify-between gap-2 pr-20">
+              <div className="flex min-w-0 items-baseline gap-1.5">
+                <span className="truncate text-xs font-semibold text-foreground">Top tracks</span>
+                <span className="shrink-0 text-[11px] text-muted-foreground">Month</span>
               </div>
-              <span className="text-xs font-semibold text-foreground tabular-nums">{totalMinutes} Min</span>
+              <span className="shrink-0 whitespace-nowrap text-xs font-semibold text-foreground tabular-nums">{totalMinutes} Min</span>
             </div>
             {topTracks.length === 0 ? (
               <p className="py-4 text-center text-xs text-muted-foreground">No listening history yet.</p>
@@ -861,15 +861,15 @@ export function ProfilePopupModal({
 
         {id === "liked-songs" && (
           <>
-            <div className="flex items-center justify-between gap-2 pr-16">
-              <div className="flex items-center gap-1.5">
-                <span className="grid size-4 place-items-center rounded bg-[radial-gradient(circle_at_25%_20%,#ef4444_0%,#991b1b_65%,#450a0a_100%)] text-white">
+            <div className="flex min-w-0 items-center justify-between gap-2 pr-20">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <span className="grid size-4 shrink-0 place-items-center rounded bg-[radial-gradient(circle_at_25%_20%,#ef4444_0%,#991b1b_65%,#450a0a_100%)] text-white">
                   <HeartActiveIcon size={9} />
                 </span>
-                <span className="text-xs font-semibold text-foreground">Liked Songs</span>
-                <span className="text-[11px] text-muted-foreground">Most played</span>
+                <span className="truncate text-xs font-semibold text-foreground">Liked Songs</span>
+                <span className="shrink-0 text-[11px] text-muted-foreground">Most played</span>
               </div>
-              <span className="text-xs font-semibold text-foreground tabular-nums">
+              <span className="shrink-0 whitespace-nowrap text-xs font-semibold text-foreground tabular-nums">
                 {libraryState.library?.likedSongs?.length ?? 0}
               </span>
             </div>
@@ -912,11 +912,11 @@ export function ProfilePopupModal({
 
         {id === "pinned-playlists" && (
           <>
-            <div className="flex items-center justify-between gap-2 pr-16">
-              <div className="flex items-baseline gap-1.5">
-                <span className="text-xs font-semibold text-foreground">Pinned playlists</span>
+            <div className="flex min-w-0 items-center justify-between gap-2 pr-20">
+              <div className="flex min-w-0 items-baseline gap-1.5">
+                <span className="truncate text-xs font-semibold text-foreground">Pinned playlists</span>
                 {playlists.length > 0 && (
-                  <span className="text-[11px] text-muted-foreground tabular-nums">
+                  <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
                     {playlists.length}/{MAX_PINNED_PLAYLISTS}
                   </span>
                 )}
@@ -928,7 +928,7 @@ export function ProfilePopupModal({
                     setPinError(null);
                     setIsPickingPinned(true);
                   }}
-                  className="rounded-full bg-white/[0.06] px-2.5 py-0.5 text-[10px] font-semibold text-zinc-200 hover:bg-white/[0.12] hover:text-white transition cursor-pointer"
+                  className="shrink-0 whitespace-nowrap rounded-full bg-white/[0.06] px-2.5 py-0.5 text-[10px] font-semibold text-zinc-200 hover:bg-white/[0.12] hover:text-white transition cursor-pointer"
                 >
                   Edit
                 </button>
@@ -995,7 +995,7 @@ export function ProfilePopupModal({
 
         {id === "saved-releases" && (
           <>
-            <div className="text-xs font-semibold text-foreground">Saved Releases</div>
+            <div className="truncate pr-20 text-xs font-semibold text-foreground">Saved Releases</div>
             {albums.length > 0 ? (
               <div className="grid grid-cols-2 gap-2">
                 {albums.map((alb) => (
@@ -1045,7 +1045,7 @@ export function ProfilePopupModal({
           const pct = dur > 0 ? Math.min(100, Math.round((positionSec / dur) * 100)) : 0;
           return (
             <div className="flex flex-col gap-2.5">
-              <div className="flex items-center justify-between gap-3">
+              <div className="flex min-w-0 items-center justify-between gap-3 pr-20">
                 <div className="flex min-w-0 items-center gap-2.5">
                   <TrackArtwork
                     artworkUrl={nowPlayingArtwork}
@@ -1063,7 +1063,7 @@ export function ProfilePopupModal({
                     </span>
                   </div>
                 </div>
-                <span className="text-[11px] text-muted-foreground transition-opacity group-hover/mod:opacity-0">
+                <span className="shrink-0 whitespace-nowrap text-[11px] text-muted-foreground transition-opacity group-hover/mod:opacity-0">
                   {playerState.status === "playing" ? "Playing" : "Paused"}
                 </span>
               </div>

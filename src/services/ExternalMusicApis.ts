@@ -17,7 +17,7 @@ import {
   setLastFmUsername,
 } from "../ui/settings/externalApis";
 
-const OPENTUNE_USER_AGENT = "OpenTune/2.0.1 (https://github.com/Pant0x/OpenTune)";
+const OPENTUNE_USER_AGENT = "OpenTune/2.0.2 (https://github.com/Pant0x/OpenTune)";
 const COVER_CACHE_TTL_MS = 1000 * 60 * 60 * 24 * 14;
 const coverMemoryCache = new Map<string, { url: string | null; at: number }>();
 

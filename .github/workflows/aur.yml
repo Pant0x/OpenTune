@@ -43,8 +43,22 @@ jobs:
           # not always the commit that was released.
           ref: ${{ github.event.workflow_run.head_sha || github.ref }}
 
+      # The AUR packaging directory is still on the old Amber layout/casing; skip publishing
+      # cleanly instead of failing every Release run until it is migrated to OpenTune.
+      - name: Check AUR packaging files
+        id: guard
+        run: |
+          set -euo pipefail
+          if test -f packaging/aur/Amber/PKGBUILD; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::AUR packaging files are not available for this branch; skipping AUR publish."
+          fi
+
       - name: Resolve version
         id: version
+        if: steps.guard.outputs.ready == 'true'
         run: |
           set -euo pipefail
           if [ -n "${{ github.event.inputs.version }}" ]; then
@@ -58,6 +72,7 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Install packaging tools
+        if: steps.guard.outputs.ready == 'true'
         run: |
           pacman -Syu --noconfirm --needed git openssh pacman-contrib sudo
           # makepkg and everything built on it — updpkgsums, --printsrcinfo — refuse to run
@@ -67,6 +82,7 @@ jobs:
           echo 'builder ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/builder
 
       - name: Update version and checksum
+        if: steps.guard.outputs.ready == 'true'
         working-directory: packaging/aur/Amber
         run: |
           version="${{ steps.version.outputs.version }}"
@@ -81,10 +97,12 @@ jobs:
           su builder -c "updpkgsums && makepkg --printsrcinfo > .SRCINFO"
 
       - name: Build it before anyone else has to
+        if: steps.guard.outputs.ready == 'true'
         working-directory: packaging/aur/Amber
         run: su builder -c "makepkg -sf --noconfirm"
 
       - name: Publish
+        if: steps.guard.outputs.ready == 'true'
         env:
           AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
         run: |

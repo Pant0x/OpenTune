@@ -116,7 +116,9 @@ jobs:
             build_args: --target aarch64-apple-darwin --bundles app,dmg
             apple_signing_identity: "-"
           - name: macOS Intel
-            os: macos-13
+            # GitHub retired the macOS 13 (macos-13) runner image, which leaves jobs queued
+            # forever. macos-15-intel is the supported x86_64 runner.
+            os: macos-15-intel
             rust_target: x86_64-apple-darwin
             build_args: --target x86_64-apple-darwin --bundles app,dmg
             apple_signing_identity: "-"
@@ -131,24 +133,6 @@ jobs:
       - name: Verify release exists
         shell: bash
         run: gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY"
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Read release type
-        id: release_metadata
-        shell: bash
-        run: |
-          set -euo pipefail
-          is_prerelease="$(gh release view "$RELEASE_TAG" \
-            --repo "$GITHUB_REPOSITORY" \
-            --json isPrerelease \
-            --jq .isPrerelease)"
-
-          if test "$is_prerelease" = "true"; then
-            echo "publish_update=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "publish_update=true" >> "$GITHUB_OUTPUT"
-          fi
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -217,9 +201,10 @@ jobs:
         with:
           tagName: ${{ env.RELEASE_TAG }}
           releaseDraft: false
-          uploadUpdaterJson: ${{ steps.release_metadata.outputs.publish_update }}
-          uploadUpdaterSignatures: false
-          updaterJsonPreferNsis: true
+          # Updater artifacts are disabled in tauri.conf.json (no signing key is configured
+          # for CI), so there is no latest.json to upload here. The updater-channel job below
+          # checks for one and skips cleanly when it is absent.
+          includeUpdaterJson: false
           args: ${{ matrix.platform.build_args }}
 
       - name: Upload Windows portable executable
@@ -297,8 +282,26 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Download generated updater metadata
+      - name: Check for generated updater metadata
+        id: updater_metadata
         if: steps.release_metadata.outputs.publish_update == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --json assets \
+            --jq '.assets[].name' | grep -qx 'latest.json'; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "No latest.json asset on $RELEASE_TAG (updater artifacts are disabled); skipping updater channel publish."
+          fi
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download generated updater metadata
+        if: steps.release_metadata.outputs.publish_update == 'true' && steps.updater_metadata.outputs.available == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -311,7 +314,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Publish updater channel
-        if: steps.release_metadata.outputs.publish_update == 'true'
+        if: steps.release_metadata.outputs.publish_update == 'true' && steps.updater_metadata.outputs.available == 'true'
         shell: bash
         run: |
           set -euo pipefail
