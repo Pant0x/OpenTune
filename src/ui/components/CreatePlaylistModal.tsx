@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+﻿import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { cn } from "@/lib/utils";
@@ -7,12 +7,13 @@ import {
   CloseIcon,
   FolderOpenIcon,
   ImageIcon,
+  LinkIcon,
   MusicNoteIcon,
   PlusIcon,
   SearchIcon,
 } from "@/ui/icons";
-import type { Playlist, Track } from "../../datasource/types";
-import { searchController, useLibraryState } from "../../player/playerStore";
+import type { Album, Playlist, Track } from "../../datasource/types";
+import { libraryController, searchController, useLibraryState } from "../../player/playerStore";
 import { useOfflineState } from "../../player/offlineStore";
 import { usePlayHistory } from "../../player/playHistory";
 import {
@@ -21,15 +22,19 @@ import {
   createLocalPlaylist,
   LOCAL_IMAGE_PREFIX,
   localPlaylistToPlaylist,
+  writeLocalPlaylists,
+  getLocalPlaylists,
 } from "../../player/localPlaylists";
 import { setCustomPlaylistArtwork } from "../../player/playlistArtwork";
 import { isGuestRestricted, promptAccountSignIn } from "../../lib/guestMode";
 import { TrackArtwork } from "./TrackArtwork";
+import { detectImportSource, importPlaylistFromUrl } from "../../player/playlistTransfer";
+import { matchSpotifyTracksToYouTube } from "../../services/SpotifyToYouTubeMatcher";
 
 const AUDIO_EXTENSIONS = ["mp3", "flac", "m4a", "ogg", "opus", "wav", "aac", "wma"];
 const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
 
-type CreatorMode = "local" | "existing";
+type CreatorMode = "local" | "existing" | "link";
 type ExistingFilter = "all" | "liked" | "downloaded" | "history";
 
 interface CreatePlaylistModalProps {
@@ -61,6 +66,12 @@ export function CreatePlaylistModal({
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [linkUrl, setLinkUrl] = useState("");
+  const [linkStatus, setLinkStatus] = useState<string | null>(null);
+  const [linkProgress, setLinkProgress] = useState<{ current: number; total: number; matched: number } | null>(null);
+  const [linkResult, setLinkResult] = useState<{ title: string; artworkUrl?: string; tracks: Track[]; source: string; sourceUrl: string; unmatched?: string[] } | null>(null);
+  const cancelImportRef = useRef(false);
+
   useEffect(() => {
     if (!isOpen) return;
     if (isGuestRestricted()) {
@@ -79,6 +90,11 @@ export function CreatePlaylistModal({
     setSelectedTracks({});
     setIsSaving(false);
     setError(null);
+    setLinkUrl("");
+    setLinkStatus(null);
+    setLinkProgress(null);
+    setLinkResult(null);
+    cancelImportRef.current = false;
   }, [isOpen]);
 
   useEffect(() => {
@@ -86,12 +102,16 @@ export function CreatePlaylistModal({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.stopPropagation();
+        if (isSaving) {
+          cancelImportRef.current = true;
+          return;
+        }
         onClose();
       }
     };
     window.addEventListener("keydown", handleKeyDown, true);
     return () => window.removeEventListener("keydown", handleKeyDown, true);
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, isSaving]);
 
   useEffect(() => {
     if (!isOpen || mode !== "existing") return;
@@ -153,7 +173,6 @@ export function CreatePlaylistModal({
 
     if (!q || existingFilter !== "all") return filteredSaved;
 
-    // Merge online search results cleanly below matching local saved tracks
     const result = [...filteredSaved];
     const existingIds = new Set(result.map((t) => t.id));
     for (const t of onlineResults) {
@@ -174,7 +193,7 @@ export function CreatePlaylistModal({
 
   if (!isOpen) return null;
 
-  const coverPreviewUrl = coverPath ? `${LOCAL_IMAGE_PREFIX}${coverPath}` : undefined;
+  const coverPreviewUrl = coverPath ? `${LOCAL_IMAGE_PREFIX}${coverPath}` : (linkResult?.artworkUrl ?? undefined);
   const selectedTrackList = Object.values(selectedTracks);
 
   const handlePickCover = async () => {
@@ -239,10 +258,116 @@ export function CreatePlaylistModal({
     });
   };
 
+  const handleImportLink = async () => {
+    const url = linkUrl.trim();
+    if (!url) {
+      setError("Paste a playlist or track link first.");
+      return;
+    }
+    const source = detectImportSource(url);
+    if (!source) {
+      setError("Unsupported link. Use Spotify, YouTube/YouTube Music, SoundCloud, Deezer, Apple Music, Tidal, Amazon Music, Yandex Music, Anghami, or Last.fm.");
+      return;
+    }
+    setError(null);
+    setIsSaving(true);
+    setLinkResult(null);
+    setLinkProgress(null);
+    cancelImportRef.current = false;
+    try {
+      let importedTitle = "Imported Playlist";
+      let importedArtwork: string | undefined;
+      let importedTracks: Track[] = [];
+      let unmatched: string[] = [];
+
+      if (source === "youtube") {
+        setLinkStatus("Reading YouTube playlist...");
+        const resolved = await libraryController.resolveLink(url);
+        if (cancelImportRef.current) throw new Error("Import cancelled.");
+        if (!resolved) throw new Error("Could not understand that YouTube link.");
+        if (resolved.kind === "track") {
+          const t = await (libraryController as any).dataSource?.getTrackById?.(resolved.id).catch(() => null);
+          importedTracks = t ? [t] : [{ id: resolved.id, source: "youtube", title: "YouTube track", artist: "" } as Track];
+          importedTitle = importedTracks[0]?.title || "YouTube track";
+          importedArtwork = importedTracks[0]?.artworkUrl;
+        } else if (resolved.kind === "playlist") {
+          const playlist = { id: resolved.id, title: "YouTube Playlist", owner: "" } as Playlist;
+          const tracks = await libraryController.getPlaylistTracks(playlist);
+          if (cancelImportRef.current) throw new Error("Import cancelled.");
+          importedTracks = tracks;
+          importedTitle = tracks[0]?.album || playlist.title || "YouTube Playlist";
+          importedArtwork = tracks[0]?.artworkUrl;
+        } else if (resolved.kind === "album") {
+          const stub: Album = { id: resolved.id, title: "Album", artist: "" };
+          const tracks = await libraryController.getAlbumTracks(stub);
+          if (cancelImportRef.current) throw new Error("Import cancelled.");
+          importedTracks = tracks;
+          importedTitle = tracks[0]?.album || "Album";
+          importedArtwork = tracks[0]?.artworkUrl;
+        } else {
+          throw new Error("That YouTube link is not a track, album, or playlist.");
+        }
+      } else {
+        setLinkStatus(`Reading ${source} link...`);
+        const imported = await importPlaylistFromUrl(url);
+        if (cancelImportRef.current) throw new Error("Import cancelled.");
+        importedTitle = imported.title;
+        importedArtwork = imported.artworkUrl;
+        const rawTracks = imported.tracks.slice(0, 500);
+
+        // If tracks already look like YouTube ids, keep them. Otherwise match by title/artist.
+        const needsMatch = rawTracks.some((t) => !t.id || !/^[A-Za-z0-9_-]{11}$/.test(t.id));
+        if (needsMatch) {
+          setLinkStatus(`Matching ${rawTracks.length} tracks on OpenTune...`);
+          const { matchedTracks, failedTracks } = await matchSpotifyTracksToYouTube(
+            rawTracks.map((t) => ({ title: t.title, artist: t.artist, album: t.album, durationSec: t.durationSec, artworkUrl: t.artworkUrl, id: t.id })),
+            libraryController,
+            (current, total, matchedCount, currentTrackTitle) => {
+              if (cancelImportRef.current) return;
+              setLinkProgress({ current, total, matched: matchedCount });
+              setLinkStatus(`Matching ${current}/${total}: ${currentTrackTitle}`);
+            },
+          );
+          if (cancelImportRef.current) throw new Error("Import cancelled.");
+          importedTracks = matchedTracks;
+          unmatched = failedTracks.map((t) => `${t.title} — ${t.artist}`.trim());
+        } else {
+          importedTracks = rawTracks;
+        }
+      }
+
+      if (importedTracks.length === 0) {
+        throw new Error("No playable tracks were found for this link.");
+      }
+
+      setLinkResult({
+        title: importedTitle,
+        artworkUrl: importedArtwork,
+        tracks: importedTracks,
+        source,
+        sourceUrl: url,
+        unmatched,
+      });
+      if (!name.trim()) setName(importedTitle);
+      setLinkStatus(`Found ${importedTracks.length} playable track${importedTracks.length === 1 ? "" : "s"}${unmatched.length ? ` (${unmatched.length} unmatched)` : ""}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not import this link.");
+      setLinkStatus(null);
+    } finally {
+      setIsSaving(false);
+      setLinkProgress(null);
+    }
+  };
+
   const handleCreate = async () => {
     const trimmed = name.trim();
     if (!trimmed) {
       setError("Enter a playlist name.");
+      return;
+    }
+
+    if (mode === "link" && !linkResult) {
+      await handleImportLink();
       return;
     }
 
@@ -255,12 +380,13 @@ export function CreatePlaylistModal({
         addLocalPlaylistPath(created.id, path);
       }
 
-      const customCoverUrl = coverPath ? `${LOCAL_IMAGE_PREFIX}${coverPath}` : undefined;
-      if (selectedTrackList.length > 0) {
+      const customCoverUrl = coverPath ? `${LOCAL_IMAGE_PREFIX}${coverPath}` : (mode === "link" ? linkResult?.artworkUrl : undefined);
+      const tracksToAdd = mode === "existing" ? selectedTrackList : mode === "link" ? (linkResult?.tracks ?? []) : [];
+      if (tracksToAdd.length > 0) {
         const tracksToStore =
           applyCoverToTracks && customCoverUrl
-            ? selectedTrackList.map((t) => ({ ...t, artworkUrl: customCoverUrl }))
-            : selectedTrackList;
+            ? tracksToAdd.map((t) => ({ ...t, artworkUrl: t.artworkUrl || customCoverUrl }))
+            : tracksToAdd;
         addTracksToLocalPlaylist(tracksToStore, created);
       }
 
@@ -268,6 +394,27 @@ export function CreatePlaylistModal({
         await setCustomPlaylistArtwork(created.id, coverPath, {
           applyToTracks: applyCoverToTracks,
         });
+      }
+
+      // Store import metadata
+      if (mode === "link" && linkResult) {
+        const playlists = getLocalPlaylists().map((p) => p.id === created.id ? {
+          ...p,
+          description: p.description,
+          sourceKind: "imported" as const,
+          sourceUrl: linkResult.sourceUrl,
+          sourceProvider: linkResult.source,
+          origin: "imported" as const,
+          artworkPath: p.artworkPath ?? (linkResult.artworkUrl && !linkResult.artworkUrl.startsWith("local-") ? undefined : p.artworkPath),
+          updatedAt: Date.now(),
+        } : p);
+        // also set artwork url when remote
+        if (!coverPath && linkResult.artworkUrl && /^https?:/i.test(linkResult.artworkUrl)) {
+          const withArt = playlists.map((p) => p.id === created.id ? { ...p, artworkPath: linkResult.artworkUrl } : p);
+          writeLocalPlaylists(withArt as any, created.id);
+        } else {
+          writeLocalPlaylists(playlists as any, created.id);
+        }
       }
 
       const playlistObj: Playlist = {
@@ -287,20 +434,20 @@ export function CreatePlaylistModal({
   return createPortal(
     <div
       className="fixed inset-0 z-[9998] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
-      onClick={onClose}
+      onClick={() => { if (!isSaving) onClose(); }}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Create playlist"
         onClick={(e) => e.stopPropagation()}
-        className="relative flex max-h-[88vh] w-full max-w-xl flex-col gap-4 overflow-hidden rounded-2xl bg-card p-6 text-foreground shadow-2xl border border-white/10"
+        className="relative flex max-h-[88vh] w-full max-w-2xl flex-col gap-4 overflow-hidden rounded-2xl bg-card p-6 text-foreground shadow-2xl border border-white/10"
       >
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-bold tracking-tight">Create Playlist</h2>
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => { if (isSaving) { cancelImportRef.current = true; } else { onClose(); } }}
             aria-label="Close modal"
             className="rounded-full p-1.5 text-muted-foreground transition hover:bg-white/10 hover:text-foreground cursor-pointer"
           >
@@ -308,7 +455,6 @@ export function CreatePlaylistModal({
           </button>
         </div>
 
-        {/* Cover + Playlist Name */}
         <div className="flex items-center gap-4">
           <button
             type="button"
@@ -373,51 +519,26 @@ export function CreatePlaylistModal({
           </div>
         </div>
 
-        {/* Mode Switcher: Local files vs Existing songs */}
-        <div className="grid grid-cols-2 gap-1 rounded-xl bg-white/[0.05] p-1">
-          <button
-            type="button"
-            onClick={() => setMode("local")}
-            className={cn(
-              "rounded-lg py-2 text-xs font-semibold transition-colors cursor-pointer",
-              mode === "local"
-                ? "bg-white/[0.14] text-foreground shadow-sm"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            From local files ({localPaths.length})
+        <div className="grid grid-cols-3 gap-1 rounded-xl bg-white/[0.05] p-1">
+          <button type="button" onClick={() => setMode("local")} className={cn("rounded-lg py-2 text-xs font-semibold transition-colors cursor-pointer", mode === "local" ? "bg-white/[0.14] text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}>
+            Local files ({localPaths.length})
           </button>
-          <button
-            type="button"
-            onClick={() => setMode("existing")}
-            className={cn(
-              "rounded-lg py-2 text-xs font-semibold transition-colors cursor-pointer",
-              mode === "existing"
-                ? "bg-white/[0.14] text-foreground shadow-sm"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            From existing songs ({selectedTrackList.length})
+          <button type="button" onClick={() => setMode("existing")} className={cn("rounded-lg py-2 text-xs font-semibold transition-colors cursor-pointer", mode === "existing" ? "bg-white/[0.14] text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}>
+            Existing songs ({selectedTrackList.length})
+          </button>
+          <button type="button" onClick={() => setMode("link")} className={cn("rounded-lg py-2 text-xs font-semibold transition-colors cursor-pointer", mode === "link" ? "bg-white/[0.14] text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}>
+            From link
           </button>
         </div>
 
-        {/* Mode Content */}
         {mode === "local" ? (
           <div className="flex min-h-[210px] max-h-[280px] flex-col gap-3 overflow-y-auto rounded-xl bg-white/[0.03] p-3.5">
             <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => void handlePickLocalFiles()}
-                className="flex items-center gap-1.5 rounded-lg bg-white/[0.1] px-3 py-1.5 text-xs font-semibold text-foreground hover:bg-white/[0.16] transition-colors cursor-pointer"
-              >
+              <button type="button" onClick={() => void handlePickLocalFiles()} className="flex items-center gap-1.5 rounded-lg bg-white/[0.1] px-3 py-1.5 text-xs font-semibold text-foreground hover:bg-white/[0.16] transition-colors cursor-pointer">
                 <PlusIcon size={14} />
                 <span>Add audio files</span>
               </button>
-              <button
-                type="button"
-                onClick={() => void handlePickLocalFolder()}
-                className="flex items-center gap-1.5 rounded-lg bg-white/[0.07] px-3 py-1.5 text-xs font-medium text-muted-foreground hover:bg-white/[0.12] hover:text-foreground transition-colors cursor-pointer"
-              >
+              <button type="button" onClick={() => void handlePickLocalFolder()} className="flex items-center gap-1.5 rounded-lg bg-white/[0.07] px-3 py-1.5 text-xs font-medium text-muted-foreground hover:bg-white/[0.12] hover:text-foreground transition-colors cursor-pointer">
                 <FolderOpenIcon size={14} />
                 <span>Add folder</span>
               </button>
@@ -426,28 +547,16 @@ export function CreatePlaylistModal({
             {localPaths.length === 0 ? (
               <div className="flex flex-1 flex-col items-center justify-center gap-1.5 py-8 text-center">
                 <MusicNoteIcon size={24} className="text-muted-foreground/50" />
-                <p className="text-xs text-muted-foreground">
-                  Upload tracks or folders from your device. Your cover art applies cleanly to all uploaded songs.
-                </p>
+                <p className="text-xs text-muted-foreground">Upload tracks or folders from your device. Your cover art applies cleanly to all uploaded songs.</p>
               </div>
             ) : (
               <div className="flex flex-col gap-1">
                 {localPaths.map((p) => {
                   const base = p.split(/[\\/]/).pop() || p;
                   return (
-                    <div
-                      key={p}
-                      className="flex items-center justify-between gap-2 rounded-lg bg-white/[0.04] px-3 py-2 text-xs"
-                    >
-                      <span className="truncate font-medium text-foreground" title={p}>
-                        {base}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setLocalPaths((prev) => prev.filter((item) => item !== p))}
-                        className="shrink-0 text-muted-foreground hover:text-foreground cursor-pointer"
-                        aria-label={`Remove ${base}`}
-                      >
+                    <div key={p} className="flex items-center justify-between gap-2 rounded-lg bg-white/[0.04] px-3 py-2 text-xs">
+                      <span className="truncate font-medium text-foreground" title={p}>{base}</span>
+                      <button type="button" onClick={() => setLocalPaths((prev) => prev.filter((item) => item !== p))} className="shrink-0 text-muted-foreground hover:text-foreground cursor-pointer" aria-label={`Remove ${base}`}>
                         <CloseIcon size={14} />
                       </button>
                     </div>
@@ -456,41 +565,16 @@ export function CreatePlaylistModal({
               </div>
             )}
           </div>
-        ) : (
+        ) : mode === "existing" ? (
           <div className="flex min-h-[240px] max-h-[300px] flex-col gap-2.5 overflow-hidden rounded-xl bg-white/[0.03] p-3">
             <div className="flex flex-wrap items-center gap-2">
               <div className="relative flex flex-1 items-center min-w-[160px]">
                 <SearchIcon size={13} className="pointer-events-none absolute left-2.5 text-muted-foreground" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search saved or catalog songs..."
-                  className="w-full rounded-lg bg-white/[0.06] pl-8 pr-3 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
-                />
+                <input type="text" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder="Search saved or catalog songs..." className="w-full rounded-lg bg-white/[0.06] pl-8 pr-3 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none" />
               </div>
               <div className="flex items-center gap-1">
-                {(
-                  [
-                    { id: "all", label: "All" },
-                    { id: "liked", label: "Liked" },
-                    { id: "downloaded", label: "Downloaded" },
-                    { id: "history", label: "History" },
-                  ] as const
-                ).map((f) => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    onClick={() => setExistingFilter(f.id)}
-                    className={cn(
-                      "rounded-md px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer",
-                      existingFilter === f.id
-                        ? "bg-white/[0.15] text-foreground"
-                        : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    {f.label}
-                  </button>
+                {([{ id: "all", label: "All" }, { id: "liked", label: "Liked" }, { id: "downloaded", label: "Downloaded" }, { id: "history", label: "History" }] as const).map((f) => (
+                  <button key={f.id} type="button" onClick={() => setExistingFilter(f.id)} className={cn("rounded-md px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer", existingFilter === f.id ? "bg-white/[0.15] text-foreground" : "text-muted-foreground hover:text-foreground")}>{f.label}</button>
                 ))}
               </div>
             </div>
@@ -499,46 +583,18 @@ export function CreatePlaylistModal({
               {isSearching && savedPool.length === 0 ? (
                 <p className="py-8 text-center text-xs text-muted-foreground">Searching...</p>
               ) : savedPool.length === 0 ? (
-                <p className="py-8 text-center text-xs text-muted-foreground">
-                  {searchQuery.trim()
-                    ? "No matching songs found."
-                    : "No liked, downloaded, or history songs yet. Type above to search songs."}
-                </p>
+                <p className="py-8 text-center text-xs text-muted-foreground">{searchQuery.trim() ? "No matching songs found." : "No liked, downloaded, or history songs yet. Type above to search songs."}</p>
               ) : (
                 savedPool.map((track) => {
                   const selected = Boolean(selectedTracks[track.id]);
                   return (
-                    <button
-                      key={track.id}
-                      type="button"
-                      onClick={() => toggleTrackSelection(track)}
-                      className={cn(
-                        "flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors cursor-pointer",
-                        selected ? "bg-primary/15" : "hover:bg-white/[0.06]",
-                      )}
-                    >
-                      <TrackArtwork
-                        artworkUrl={track.artworkUrl}
-                        size={36}
-                        className="size-9 shrink-0 rounded-md object-cover"
-                        iconSize={16}
-                      />
+                    <button key={track.id} type="button" onClick={() => toggleTrackSelection(track)} className={cn("flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors cursor-pointer", selected ? "bg-primary/15" : "hover:bg-white/[0.06]")}>
+                      <TrackArtwork artworkUrl={track.artworkUrl} size={36} className="size-9 shrink-0 rounded-md object-cover" iconSize={16} />
                       <div className="flex min-w-0 flex-1 flex-col">
-                        <span className="truncate text-xs font-semibold text-foreground">
-                          {track.title}
-                        </span>
-                        <span className="truncate text-[11px] text-muted-foreground">
-                          {track.artist}
-                        </span>
+                        <span className="truncate text-xs font-semibold text-foreground">{track.title}</span>
+                        <span className="truncate text-[11px] text-muted-foreground">{track.artist}</span>
                       </div>
-                      <span
-                        className={cn(
-                          "grid size-5 shrink-0 place-items-center rounded-full border transition-colors",
-                          selected
-                            ? "border-primary bg-primary text-primary-foreground"
-                            : "border-white/20 text-transparent",
-                        )}
-                      >
+                      <span className={cn("grid size-5 shrink-0 place-items-center rounded-full border transition-colors", selected ? "border-primary bg-primary text-primary-foreground" : "border-white/20 text-transparent")}>
                         <CheckIcon size={12} />
                       </span>
                     </button>
@@ -547,29 +603,87 @@ export function CreatePlaylistModal({
               )}
             </div>
           </div>
+        ) : (
+          <div className="flex min-h-[240px] max-h-[300px] flex-col gap-3 overflow-y-auto rounded-xl bg-white/[0.03] p-3.5">
+            <div className="flex flex-col gap-2">
+              <label className="text-xs font-medium text-muted-foreground">Paste a playlist or track link</label>
+              <div className="flex gap-2">
+                <div className="relative flex-1">
+                  <LinkIcon size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                  <input
+                    type="text"
+                    value={linkUrl}
+                    onChange={(e) => setLinkUrl(e.target.value)}
+                    placeholder="https://open.spotify.com/playlist/..."
+                    className="w-full rounded-lg bg-white/[0.06] border border-white/10 pl-9 pr-3 py-2 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-white/25"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={isSaving || !linkUrl.trim()}
+                  onClick={() => void handleImportLink()}
+                  className="rounded-lg bg-white/[0.1] px-3 py-2 text-xs font-semibold text-foreground hover:bg-white/[0.16] disabled:opacity-45 cursor-pointer"
+                >
+                  {isSaving ? "Importing..." : "Import"}
+                </button>
+              </div>
+              <p className="text-[11px] text-muted-foreground/80">
+                Supports Spotify, YouTube/YouTube Music, SoundCloud, Deezer, Apple Music, Tidal, Amazon Music, Yandex Music, Anghami, and Last.fm (loved/top tracks or track/album links).
+              </p>
+            </div>
+
+            {linkStatus && (
+              <div className="rounded-lg bg-white/[0.04] px-3 py-2 text-xs text-muted-foreground">
+                <div>{linkStatus}</div>
+                {linkProgress && (
+                  <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/10">
+                    <div className="h-full bg-primary transition-all" style={{ width: `${Math.max(4, (linkProgress.current / Math.max(1, linkProgress.total)) * 100)}%` }} />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {linkResult && (
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-foreground">{linkResult.tracks.length} tracks ready to import</span>
+                  <span className="text-muted-foreground capitalize">{linkResult.source}</span>
+                </div>
+                <div className="max-h-40 overflow-y-auto flex flex-col gap-1 pr-1">
+                  {linkResult.tracks.slice(0, 50).map((track, index) => (
+                    <div key={`${track.id}-${index}`} className="flex items-center gap-2 rounded-lg bg-white/[0.04] px-2 py-1.5">
+                      <TrackArtwork artworkUrl={track.artworkUrl} size={28} className="size-7 shrink-0 rounded object-cover" iconSize={12} />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-[11px] font-medium text-foreground">{track.title}</div>
+                        <div className="truncate text-[10px] text-muted-foreground">{track.artist}</div>
+                      </div>
+                    </div>
+                  ))}
+                  {linkResult.tracks.length > 50 && <div className="px-2 py-1 text-[11px] text-muted-foreground">and {linkResult.tracks.length - 50} more…</div>}
+                </div>
+                {linkResult.unmatched && linkResult.unmatched.length > 0 && (
+                  <details className="text-[11px] text-muted-foreground">
+                    <summary className="cursor-pointer">{linkResult.unmatched.length} tracks could not be matched</summary>
+                    <div className="mt-1 max-h-24 overflow-y-auto whitespace-pre-wrap">{linkResult.unmatched.slice(0, 50).join("\n")}</div>
+                  </details>
+                )}
+              </div>
+            )}
+          </div>
         )}
 
         {error && <p className="text-xs font-medium text-destructive">{error}</p>}
 
         <div className="flex items-center justify-between gap-3 pt-1">
           <span className="text-xs text-muted-foreground">
-            Saved locally on this device
+            {mode === "link" ? "Imported playlists sync to your OpenTune account when signed in." : "Saved locally on this device"}
           </span>
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-lg px-3.5 py-2 text-xs font-medium text-muted-foreground hover:text-foreground cursor-pointer"
-            >
-              Cancel
+            <button type="button" onClick={() => { if (isSaving) { cancelImportRef.current = true; } else { onClose(); } }} className="rounded-lg px-3.5 py-2 text-xs font-medium text-muted-foreground hover:text-foreground cursor-pointer">
+              {isSaving ? "Cancel" : "Close"}
             </button>
-            <button
-              type="button"
-              disabled={isSaving || !name.trim()}
-              onClick={() => void handleCreate()}
-              className="rounded-lg bg-primary px-5 py-2 text-xs font-semibold text-primary-foreground transition hover:opacity-90 disabled:opacity-45 cursor-pointer"
-            >
-              {isSaving ? "Creating..." : "Create playlist"}
+            <button type="button" disabled={isSaving || !name.trim() || (mode === "link" && !linkResult && !linkUrl.trim())} onClick={() => void handleCreate()} className="rounded-lg bg-primary px-5 py-2 text-xs font-semibold text-primary-foreground transition hover:opacity-90 disabled:opacity-45 cursor-pointer">
+              {isSaving ? "Working..." : mode === "link" && !linkResult ? "Fetch link" : "Create playlist"}
             </button>
           </div>
         </div>

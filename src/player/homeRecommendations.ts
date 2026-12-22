@@ -23,6 +23,9 @@ export function isValidRecommendedArtistName(artist: string | undefined): boolea
   const clean = (artist ?? "").trim();
   if (!clean) return false;
   if (/^(unknown artist|various artists|topic|auto-generated|soundcloud)$/i.test(clean)) return false;
+  if (/\b(topic|auto[- ]?generated|vevo|official channel|records? label|bootleg|leak|fan made|fanmade|lyrics?|nightcore|slowed|reverb|8d audio|full album|random|unknown uploader)\b/i.test(clean)) return false;
+  if (/\b(official|vevo|records|channel|tv|network|radio)\b/i.test(clean) && !/^[A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,3}$/.test(clean)) return false;
+  // avoid junk channel/uploader names
   if (/\s-\s*topic$/i.test(clean)) return false;
   if (/\.(com|net|org|ru|tv|gg)|♪|♫/i.test(clean)) return false;
   return true;

@@ -16,14 +16,26 @@ import {
 export const dataSource = new YouTubeMusicDataSource();
 
 /*
- * Warm attestation + clients during boot, not after the first library load.
- *
- * `warmPlayback` mints the BotGuard PO token (~3s cold) and builds the download client;
- * both were otherwise paid in full on the first click. Memoized upstream, so the later
- * post-library call costs nothing extra.
+ * Warm attestation + clients after first paint/idle, not during module evaluation.
+ * This keeps startup responsive; both are memoized upstream so later calls are cheap.
  */
-dataSource.warmPlayback?.();
-dataSource.warmDiscovery?.();
+if (typeof window !== "undefined") {
+  const schedule = (cb: () => void) => {
+    const ric = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
+    if (typeof ric === "function") ric(cb, { timeout: 4000 });
+    else window.setTimeout(cb, 1500);
+  };
+  schedule(() => {
+    void Promise.resolve()
+      .then(() => dataSource.warmPlayback?.())
+      .catch(() => {});
+  });
+  schedule(() => {
+    void Promise.resolve()
+      .then(() => dataSource.warmDiscovery?.())
+      .catch(() => {});
+  });
+}
 
 export const libraryController = new LibraryController(dataSource);
 export const searchController = new SearchController(dataSource);

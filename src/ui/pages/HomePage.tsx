@@ -28,6 +28,7 @@ import {
 } from "../../player/myWaveEngine";
 import { getLocalPlaylistItems, subscribeToLocalPlaylists } from "../../player/localPlaylists";
 import { type PlayHistoryEntry, usePlayHistory } from "../../player/playHistory";
+import { fetchCommunityPlaylists, saveCommunityPlaylist, incrementCommunityPlayCount } from "../../player/cloudLibrarySync";
 import {
   artistMatchesTarget,
   cleanArtistName,
@@ -1200,6 +1201,13 @@ function HomeFeaturedLayout({
   const topPicksScrollRef = useRef<HTMLDivElement>(null);
   const forYouScrollRef = useRef<HTMLDivElement>(null);
   const jumpBackInScrollRef = useRef<HTMLDivElement>(null);
+  const communityScrollRef = useRef<HTMLDivElement>(null);
+  const [communityPlaylists, setCommunityPlaylists] = useState<Array<Playlist & { playCount?: number; saveCount?: number; sourceUrl?: string }>>([]);
+  useEffect(() => {
+    let active = true;
+    void fetchCommunityPlaylists(18).then((items) => { if (active) setCommunityPlaylists(items); }).catch(() => {});
+    return () => { active = false; };
+  }, []);
   const albumsForYouScrollRef = useRef<HTMLDivElement>(null);
   const libraryScrollRef = useRef<HTMLDivElement>(null);
   const [quickPicksPage, setQuickPicksPage] = useState(0);
@@ -1748,6 +1756,41 @@ function HomeFeaturedLayout({
         </section>
       )}
 
+
+      {/* Section: From Community */}
+      {communityPlaylists.length > 0 && (
+        <section className="flex flex-col gap-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-[22px] font-bold tracking-tight text-foreground">
+              From <span className="text-primary">Community</span>
+            </h2>
+            <div className="flex items-center gap-1.5">
+              <button type="button" aria-label="Scroll From Community left" onClick={() => scrollRow(communityScrollRef, "left")} className="grid size-7 place-items-center rounded-full bg-white/[0.06] text-muted-foreground transition hover:bg-white/[0.12] hover:text-foreground cursor-pointer"><ArrowLeftIcon size={13} /></button>
+              <button type="button" aria-label="Scroll From Community right" onClick={() => scrollRow(communityScrollRef, "right")} className="grid size-7 place-items-center rounded-full bg-white/[0.06] text-muted-foreground transition hover:bg-white/[0.12] hover:text-foreground cursor-pointer"><ArrowRightIcon size={13} /></button>
+            </div>
+          </div>
+          <div ref={communityScrollRef} className="flex gap-4 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {communityPlaylists.map((playlist) => (
+              <div key={playlist.id} className="group w-36 sm:w-40 shrink-0">
+                <button type="button" onClick={() => { void incrementCommunityPlayCount(playlist.id); onOpenPlaylist(playlist); }} className="w-full text-left cursor-pointer">
+                  <div className="relative aspect-square w-full overflow-hidden rounded-2xl bg-white/[0.04] shadow-md">
+                    <TrackArtwork artworkUrl={playlist.artworkUrl} size={220} variant="playlist" className="size-full object-cover" />
+                  </div>
+                  <div className="mt-2 min-w-0">
+                    <div className="truncate text-[13px] font-semibold text-foreground">{playlist.title}</div>
+                    <div className="truncate text-xs text-muted-foreground">by {playlist.owner || "OpenTune user"}</div>
+                    <div className="mt-0.5 truncate text-[11px] text-muted-foreground/80">▶ {playlist.playCount ?? 0} · ♥ {playlist.saveCount ?? 0}</div>
+                  </div>
+                </button>
+                <div className="mt-2 flex items-center gap-2">
+                  <button type="button" onClick={() => { void saveCommunityPlaylist(playlist.id).then((saved) => { if (saved) onOpenPlaylist(saved); }); }} className="rounded-full bg-white/[0.07] px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-white/[0.12] cursor-pointer">Save</button>
+                  <button type="button" onClick={() => { void incrementCommunityPlayCount(playlist.id); onOpenPlaylist(playlist); }} className="rounded-full bg-white/[0.07] px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-white/[0.12] cursor-pointer">Play</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
       {/* Section 6: From your library (ONLY extra section kept underneath) */}
       {libraryShelf && (libraryShelf.playlists.length > 0 || libraryShelf.albums.length > 0) && (
         <section className="flex flex-col gap-3.5">

@@ -4,7 +4,9 @@ import {
   useEffect,
   useId,
   useState,
+  useSyncExternalStore,
 } from "react";
+import { getCloudSyncState, subscribeCloudSyncState, syncCloudLibrary } from "../../player/cloudLibrarySync";
 import { Switch } from "@/components/motion/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/motion/tabs";
 import { RangeSlider } from "@/components/motion/range-slider";
@@ -51,7 +53,6 @@ import {
   SettingsIcon,
   TrashIcon,
   UserIcon,
-  YouTubeMusicIcon,
 } from "@/ui/icons";
 import { motion } from "motion/react";
 import { Loader } from "@/components/motion/loader";
@@ -75,7 +76,6 @@ import {
 } from "../settings/accentAndLanguage";
 import { useT, type TranslationKey } from "../settings/i18n";
 import {
-  setAskYouTubeSignIn,
   setAutoplaySimilar,
   setDefaultPlaybackContext,
   setDiscordDownloadButton,
@@ -86,7 +86,6 @@ import {
   setSignOutDownloadsPolicy,
   setVolumeHoldMode,
   setVolumeStepPercent,
-  useAskYouTubeSignIn,
   useAutoplaySimilar,
   useDefaultPlaybackContext,
   useDiscordDownloadButton,
@@ -194,18 +193,6 @@ import {
   type SidebarMode,
 } from "../settings/sidebarMode";
 import {
-  setAuthenticatedStreaming,
-  setYouTubeHistorySync,
-  setYouTubeLibrarySync,
-  setYouTubeLikesSync,
-  setYouTubeScrobbling,
-  useAuthenticatedStreaming,
-  useYouTubeHistorySync,
-  useYouTubeLibrarySync,
-  useYouTubeLikesSync,
-  useYouTubeScrobbling,
-} from "../settings/youtubeAccount";
-import {
   useAudioEngineMode,
 } from "../settings/audioEngine";
 import {
@@ -240,7 +227,7 @@ import {
 } from "../settings/discord";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { GITHUB_NEW_ISSUE_URL, GITHUB_REPOSITORY_URL } from "../links";
-import { AccountAvatar, AccountSwitcher, AddGoogleAccountButton, GoogleAccountSwitcher } from "../components/AccountSwitcher";
+import { AccountAvatar } from "../components/AccountSwitcher";
 import {
   AUDIO_QUALITY_LABELS,
   setDownloadQuality,
@@ -279,14 +266,6 @@ const SETTINGS_CARD = "flex flex-col gap-5 rounded-2xl bg-card/50 p-6";
  * Deliberately visible rather than internal: with no telemetry, this one line is what turns
  * "liking songs stopped working" into a report somebody can act on.
  */
-function formatSessionAge(confirmedAt: number | null): string {
-  if (confirmedAt === null) return "not yet";
-  const minutes = Math.floor((Date.now() - confirmedAt) / 60_000);
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes} minute${minutes === 1 ? "" : "s"} ago`;
-  const hours = Math.floor(minutes / 60);
-  return `${hours} hour${hours === 1 ? "" : "s"} ago`;
-}
 
 /**
  * The ten-band equaliser.
@@ -552,7 +531,6 @@ type SettingsTab =
   | "shortcuts"
   | "appearance"
   | "window"
-  | "youtube"
   | "discord"
   | "system"
   | "about"
@@ -625,13 +603,6 @@ const SETTINGS_GROUPS: Array<{
     category: "Integrations",
     items: [
       {
-        id: "youtube",
-        label: "YouTube",
-        description: "Optional library, likes & history sync",
-        icon: YouTubeMusicIcon,
-        keywords: ["youtube", "yt", "library", "likes", "history", "scrobble", "sync", "playlists", "channel"],
-      },
-      {
         id: "discord",
         label: "Discord RPC",
         description: "Rich Presence, artwork & profile buttons",
@@ -667,7 +638,7 @@ const SETTINGS_GROUPS: Array<{
         label: "Docs",
         description: "Sign-in APIs, sync & RPC guide",
         icon: LogFileIcon,
-        keywords: ["docs", "api", "supabase", "oauth", "discord", "youtube", "help", "guide"],
+        keywords: ["docs", "api", "supabase", "oauth", "discord",  "help", "guide"],
       },
       {
         id: "support",
@@ -692,8 +663,8 @@ interface SettingsPageProps {
 }
 
 export function SettingsPage({
-  libraryController,
-  libraryState,
+  libraryController: _libraryController,
+  libraryState: _libraryState,
   onRestartOnboarding: _onRestartOnboarding,
   onSignIn: _onSignIn,
   onDeleteAllAppData,
@@ -758,18 +729,10 @@ export function SettingsPage({
   const [deletingAccount, setDeletingAccount] = useState(false);
   const [deleteAccountError, setDeleteAccountError] = useState<string | null>(null);
 
-  const [syncingYouTube, setSyncingYouTube] = useState(false);
 
-  const handleSignOutAll = async () => {
-    try {
-      await libraryController.cancelSignIn().catch(() => {});
-      await libraryController.signOut();
-    } catch (err) {
-      console.error("Sign out error:", err);
-    }
-  };
 
   const [activeTab, setActiveTab] = useState<SettingsTab>("account");
+  const cloudSync = useSyncExternalStore(subscribeCloudSyncState, getCloudSyncState, getCloudSyncState) as ReturnType<typeof getCloudSyncState>;
   const t = useT();
   const TAB_LABEL_KEYS: Partial<Record<SettingsTab, TranslationKey>> = {
     account: "settings.tabAccount",
@@ -777,7 +740,6 @@ export function SettingsPage({
     shortcuts: "settings.tabShortcuts",
     appearance: "settings.tabAppearance",
     window: "settings.tabOverlay",
-    youtube: "settings.tabYouTube",
     discord: "settings.tabDiscord",
     system: "settings.tabStorage",
     about: "settings.tabAbout",
@@ -801,7 +763,6 @@ export function SettingsPage({
   const volumeHoldMode = useVolumeHoldMode();
   const volumeStepPercent = useVolumeStepPercent();
   const sidebarOnlyPinned = useSidebarOnlyPinned();
-  const askYouTubeSignIn = useAskYouTubeSignIn();
   const signOutDownloadsPolicy = useSignOutDownloadsPolicy();
   const discordStatusDisplay = useDiscordStatusDisplay();
   const discordDownloadButton = useDiscordDownloadButton();
@@ -840,11 +801,6 @@ export function SettingsPage({
   const [listeningShortcut, setListeningShortcut] = useState<KeyboardShortcutAction | null>(null);
   const keyboardShortcuts = useKeyboardShortcuts();
   const sidebarMode = useSidebarMode();
-  const authenticatedStreaming = useAuthenticatedStreaming();
-  const youtubeScrobbling = useYouTubeScrobbling();
-  const youtubeLibrarySync = useYouTubeLibrarySync();
-  const youtubeLikesSync = useYouTubeLikesSync();
-  const youtubeHistorySync = useYouTubeHistorySync();
   const preferredLyricsSource = usePreferredLyricsSourceId();
   const lyricsFontScale = useLyricsFontScale();
   const lyricsTranslationLang = useLyricsTranslationLang();
@@ -870,12 +826,8 @@ export function SettingsPage({
 
   const localMusicFolder = useLocalMusicFolder();
   const [userStatus] = useUserStatus();
-  const account = libraryState.library?.account;
-  const isSignedIn = Boolean(account && account.name !== "Local")
-    && libraryState.status !== "signed-out"
-    && libraryState.sessionConfirmedAt !== null;
-  const authBusy = libraryState.status === "authorizing"
-    || (!isSignedIn && (libraryState.status === "restoring" || libraryState.status === "loading"));
+  const account: any = null;
+  const isSignedIn = false;
 
   const handleToggleOAuthProvider = async (provider: "google" | "discord", currentlyConnected: boolean) => {
     if (!cloudProfile) {
@@ -1019,15 +971,6 @@ export function SettingsPage({
     }
   };
 
-  const handleSyncYouTubeNow = async () => {
-    if (!isSignedIn) return;
-    setSyncingYouTube(true);
-    try {
-      await libraryController.refresh({ background: true, suppressFailure: true });
-    } finally {
-      setSyncingYouTube(false);
-    }
-  };
 
   const deviceInfo = getCurrentDeviceInfo(sessionDetails?.lastSignInAt || cloudProfile?.lastSignInAt || cloudProfile?.createdAt);
   const memberSinceLabel = (() => {
@@ -1401,7 +1344,7 @@ export function SettingsPage({
                           size={16}
                           className={cn(
                             "shrink-0 transition-colors",
-                            tab.id === "youtube" && isActive
+                            false
                               ? "text-[#FF0000]"
                               : tab.id === "discord" && isActive
                                 ? "text-[#5865F2]"
@@ -1845,6 +1788,31 @@ export function SettingsPage({
             </div>
           </section>
 
+          <section className="flex flex-col gap-2.5" aria-labelledby="account-cloud-sync-heading">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h3 id="account-cloud-sync-heading" className="text-sm font-semibold text-foreground">OpenTune Cloud Sync</h3>
+                <p className="text-xs text-muted-foreground">
+                  Syncs your playlists, liked songs, saved albums, and followed artists across devices.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void syncCloudLibrary({ force: true })}
+                disabled={cloudSync.status === "syncing" || !cloudProfile}
+                className="rounded-lg border border-border bg-card px-3 py-2 text-xs font-medium text-foreground transition hover:bg-muted disabled:opacity-50 cursor-pointer"
+              >
+                {cloudSync.status === "syncing" ? "Syncing..." : "Sync now"}
+              </button>
+            </div>
+            <div className="rounded-xl border border-border/60 bg-card/40 px-3 py-2.5 text-xs text-muted-foreground">
+              <div>Status: <span className="text-foreground">{!cloudProfile ? "Sign in to enable" : cloudSync.status}</span></div>
+              <div>Last sync: <span className="text-foreground">{cloudSync.lastSyncedAt ? new Date(cloudSync.lastSyncedAt).toLocaleString() : "Never"}</span></div>
+              <div>Pending changes: <span className="text-foreground">{cloudSync.pendingChanges}</span></div>
+              {cloudSync.lastError ? <div className="mt-1 text-destructive">{cloudSync.lastError}</div> : null}
+            </div>
+          </section>
+
           {/* Delete account link (Image 3) */}
           {cloudProfile && (
             <div className="flex flex-col gap-2">
@@ -1876,205 +1844,6 @@ export function SettingsPage({
               )}
             </div>
           )}
-        </div>
-      )}
-
-      {activeTab === "youtube" && (
-        <div className="flex flex-col gap-5" role="tabpanel" aria-label="YouTube integration settings">
-          <div className="flex flex-col gap-1">
-            <h2 id="ytmusic-settings-title" className="text-xl font-bold tracking-tight text-foreground">
-              YouTube
-            </h2>
-            <p className="text-sm text-muted-foreground">
-              Sign in to your YouTube account to sync playlists, likes &amp; history, and prevent playback errors.
-            </p>
-          </div>
-
-          <section className="rounded-2xl border border-border/40 bg-card/55 p-4" aria-labelledby="ytmusic-settings-title">
-            {isSignedIn ? (
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div className="flex items-center gap-3.5 min-w-0">
-                  <AccountAvatar
-                    artworkUrl={account?.artworkUrl}
-                    className="size-12 shrink-0 ring-1 ring-border/60"
-                    iconSize={24}
-                  />
-                  <div className="flex min-w-0 flex-col">
-                    <div className="flex items-center gap-2">
-                      <span className="truncate text-sm font-semibold text-foreground">
-                        {account?.name || "YouTube Account"}
-                      </span>
-                      <span className="rounded-full bg-emerald-500/15 border border-emerald-500/25 px-2 py-0.5 text-[10px] font-semibold text-emerald-400">
-                        Active
-                      </span>
-                    </div>
-                    <span className="truncate text-xs text-muted-foreground">
-                      Session active ({formatSessionAge(libraryState.sessionConfirmedAt)}) · {libraryState.library?.playlists.length ?? 0} playlists · {libraryState.library?.likedSongs.length ?? 0} liked songs
-                    </span>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <button
-                    className="flex items-center gap-1.5 rounded-full border border-border/60 px-3.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-white/10 disabled:opacity-50 cursor-pointer"
-                    type="button"
-                    disabled={authBusy || syncingYouTube}
-                    onClick={() => void handleSyncYouTubeNow()}
-                  >
-                    <RefreshIcon size={13} className={syncingYouTube ? "animate-spin" : ""} />
-                    {syncingYouTube ? "Syncing" : "Sync now"}
-                  </button>
-                  <button
-                    className="flex items-center gap-1.5 rounded-full border border-border/60 px-3.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-white/10 disabled:opacity-50 cursor-pointer"
-                    type="button"
-                    disabled={authBusy}
-                    onClick={() => void libraryController.signIn()}
-                  >
-                    Switch
-                  </button>
-                  <button
-                    className="flex items-center gap-1.5 rounded-full border border-border/60 px-3.5 py-1.5 text-xs font-medium text-destructive transition-colors hover:bg-destructive/10 disabled:opacity-50 cursor-pointer"
-                    type="button"
-                    disabled={authBusy}
-                    onClick={() => void handleSignOutAll()}
-                  >
-                    Sign out
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="flex items-center justify-between gap-4">
-                <div className="flex items-center gap-3.5 min-w-0">
-                  <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-background/60 text-muted-foreground">
-                    <YouTubeMusicIcon size={20} />
-                  </span>
-                  <div className="flex min-w-0 flex-col">
-                    <strong className="text-sm font-semibold text-foreground">Not signed in</strong>
-                    <span className="text-xs text-muted-foreground">
-                      Sign in to keep YouTube playback working and optionally sync library, likes &amp; history.
-                    </span>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  {libraryState.status === "authorizing" && (
-                    <button
-                      type="button"
-                      onClick={() => void libraryController.cancelSignIn()}
-                      className="shrink-0 rounded-full border border-border/60 px-4 py-2 text-xs font-medium text-muted-foreground hover:bg-white/10 hover:text-foreground transition cursor-pointer"
-                    >
-                      Cancel
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    disabled={authBusy}
-                    onClick={() => void libraryController.signIn()}
-                    className="shrink-0 rounded-full bg-primary px-5 py-2 text-xs font-semibold text-primary-foreground shadow-sm hover:bg-primary/90 transition cursor-pointer disabled:opacity-50"
-                  >
-                    {authBusy ? "Connecting…" : "Sign in"}
-                  </button>
-                </div>
-              </div>
-            )}
-            {libraryState.error && <p className="mt-2 text-xs text-destructive">{libraryState.error}</p>}
-          </section>
-
-          <section className="flex flex-col gap-2.5" aria-labelledby="ytmusic-playback-heading">
-            <h3 id="ytmusic-playback-heading" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground px-1">
-              Playback
-            </h3>
-            <div className={cn(SETTINGS_CARD, "divide-y divide-border/30 gap-0 py-2")}>
-              <SettingToggle
-                title="Play through your account"
-                description="Request YouTube audio with your signed-in account so streams are not blocked."
-                checked={authenticatedStreaming}
-                onCheckedChange={setAuthenticatedStreaming}
-              />
-
-              <SettingToggle
-                title="Ask to sign in"
-                description="Show the sign-in prompt when YouTube blocks playback instead of skipping the track."
-                checked={askYouTubeSignIn}
-                onCheckedChange={setAskYouTubeSignIn}
-              />
-
-              <SettingToggle
-                title="Sync library"
-                description="Show playlists and albums from your YouTube account in the library next to local playlists."
-                checked={youtubeLibrarySync}
-                onCheckedChange={(enabled) => {
-                  setYouTubeLibrarySync(enabled);
-                  if (isSignedIn) void libraryController.refresh({ background: true, suppressFailure: true });
-                }}
-              />
-
-              <SettingToggle
-                title="Sync liked songs"
-                description="Keep your YouTube Music Liked Songs collection synced inside OpenTune."
-                checked={youtubeLikesSync}
-                onCheckedChange={(enabled) => {
-                  setYouTubeLikesSync(enabled);
-                  if (isSignedIn) void libraryController.refresh({ background: true, suppressFailure: true });
-                }}
-              />
-
-              <SettingToggle
-                title="Sync listening history"
-                description="Merge your YouTube Music recently played tracks into OpenTune's History page."
-                checked={youtubeHistorySync}
-                onCheckedChange={(enabled) => {
-                  setYouTubeHistorySync(enabled);
-                  if (isSignedIn) void libraryController.refresh({ background: true, suppressFailure: true });
-                }}
-              />
-
-              <SettingToggle
-                title="Report plays to YouTube history"
-                description="Send playback progress to YouTube Music so plays count toward recommendations."
-                checked={youtubeScrobbling}
-                onCheckedChange={(enabled) => {
-                  setYouTubeScrobbling(enabled);
-                  setAuthenticatedStreaming(enabled);
-                }}
-              />
-            </div>
-          </section>
-
-          <section className="flex flex-col gap-2.5" aria-labelledby="ytmusic-account-heading">
-            <h3 id="ytmusic-account-heading" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground px-1">
-              Account
-            </h3>
-            <div className={SETTINGS_CARD}>
-              {isSignedIn ? (
-                <div className="flex flex-col gap-3">
-                  <GoogleAccountSwitcher
-                    libraryController={libraryController}
-                    showSingle
-                    allowRemove
-                    label="Google Accounts"
-                  />
-                  <AddGoogleAccountButton disabled={authBusy} onClick={() => void libraryController.signIn()} />
-                  <AccountSwitcher libraryController={libraryController} showSingle label="Channel" />
-                </div>
-              ) : (
-                <div className="flex items-center justify-between gap-4">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-background/60 text-muted-foreground">
-                      <LogoutIcon size={16} />
-                    </span>
-                    <div className="flex min-w-0 flex-col">
-                      <strong className="text-sm font-medium text-foreground">YouTube session status</strong>
-                      <span className="text-xs text-muted-foreground">
-                        Sign in above to switch Google channels or manage YouTube sync.
-                      </span>
-                    </div>
-                  </div>
-                  <span className="text-xs font-medium text-muted-foreground">Optional</span>
-                </div>
-              )}
-            </div>
-          </section>
         </div>
       )}
 

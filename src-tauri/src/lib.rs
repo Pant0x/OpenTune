@@ -1271,6 +1271,17 @@ fn app_setting_get(
 }
 
 #[tauri::command]
+fn app_settings_get_all(
+    app: tauri::AppHandle,
+    lock: tauri::State<'_, AppSettingsLock>,
+) -> Result<HashMap<String, serde_json::Value>, CommandError> {
+    let _guard = lock.0.lock().map_err(|_| CommandError {
+        message: "application settings lock unavailable".to_string(),
+    })?;
+    read_app_settings(&app)
+}
+
+#[tauri::command]
 fn app_setting_set(
     app: tauri::AppHandle,
     lock: tauri::State<'_, AppSettingsLock>,
@@ -7064,6 +7075,7 @@ pub fn run() {
             download_and_install_github_update,
             frontend_log,
             app_setting_get,
+            app_settings_get_all,
             app_setting_set,
             app_setting_remove,
             app_settings_clear,

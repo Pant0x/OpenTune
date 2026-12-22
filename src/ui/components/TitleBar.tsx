@@ -6,8 +6,8 @@ import { FriendActivityIcon, LoginIcon, RefreshIcon, SettingsIcon, UserIcon } fr
 import { logInternalError } from "../../internal/logging";
 import { isTauriEnvironment } from "../../lib/oauthService";
 import { useShowCustomWindowControls, WindowControlsButtons } from "./WindowControlsButtons";
-import { libraryController, useLibraryState } from "../../player/playerStore";
-import { AccountAvatar, AccountSwitcher, GoogleAccountSwitcher } from "./AccountSwitcher";
+import { useLibraryState } from "../../player/playerStore";
+import { AccountAvatar } from "./AccountSwitcher";
 import { DownloadsPanel } from "./DownloadsPanel";
 import { FloatingPanel } from "./FloatingPanel";
 import { NotificationsPanel } from "./NotificationsPanel";
@@ -232,13 +232,13 @@ export function TitleBar({
           side="bottom"
           className="w-64"
           trigger={
-            <Tooltip side="bottom" content={hasUserAccount ? (cloudProfile?.username || account?.name || t("title.account")) : t("title.signIn")}>
+            <Tooltip side="bottom" content={hasUserAccount ? (cloudProfile?.username || t("title.account")) : t("title.signIn")}>
               <button
                 type="button"
                 onClick={() => setIsAccountPanelOpen((open) => !open)}
                 aria-haspopup="menu"
                 aria-expanded={isAccountPanelOpen}
-                aria-label={hasUserAccount ? `Account: ${cloudProfile?.username || account?.name || "User"}` : "Sign in"}
+                aria-label={hasUserAccount ? `Account: ${cloudProfile?.username || "User"}` : "Sign in"}
                 className={cn(
                   "ml-0.5 grid size-7 place-items-center rounded-full transition-shadow",
                   "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring cursor-pointer",
@@ -246,7 +246,7 @@ export function TitleBar({
                 )}
               >
                 <AccountAvatar
-                  artworkUrl={cloudProfile?.avatarUrl ?? (isSignedIn ? account?.artworkUrl : undefined)}
+                  artworkUrl={cloudProfile?.avatarUrl ?? undefined}
                   className="size-7"
                   iconSize={15}
                 />
@@ -271,47 +271,7 @@ export function TitleBar({
                 </div>
               )}
 
-              {/* YouTube Music Account */}
-              {isSignedIn ? (
-                <>
-                  <div className="flex items-center gap-2.5 px-2 py-1.5 rounded-lg bg-card/60 border border-border/40">
-                    <AccountAvatar artworkUrl={account?.artworkUrl} className="size-7" iconSize={15} />
-                    <span className="flex min-w-0 flex-col">
-                      <span className="truncate text-xs font-medium text-foreground">
-                        {account?.name || "YouTube Music"}
-                      </span>
-                      <span className="truncate text-[10px] text-emerald-400 font-medium">● YouTube Connected</span>
-                    </span>
-                  </div>
 
-                  <span className="my-0.5 h-px bg-border" aria-hidden="true" />
-
-                  <GoogleAccountSwitcher
-                    libraryController={libraryController}
-                    onSwitched={() => setIsAccountPanelOpen(false)}
-                    label="Account"
-                  />
-
-                  <AccountSwitcher
-                    libraryController={libraryController}
-                    onSwitched={() => setIsAccountPanelOpen(false)}
-                    label="Channel"
-                  />
-                </>
-              ) : (
-                <button
-                  type="button"
-                  className={ACCOUNT_PANEL_ITEM}
-                  onClick={() => {
-                    setIsAccountPanelOpen(false);
-                    onOpenSettings();
-                  }}
-                >
-                  <span className="text-xs text-muted-foreground hover:text-foreground">
-                    Connect YouTube Music in Settings &rarr;
-                  </span>
-                </button>
-              )}
 
               <span className="my-0.5 h-px bg-border" aria-hidden="true" />
 
@@ -347,7 +307,6 @@ export function TitleBar({
                 onClick={() => {
                   setIsAccountPanelOpen(false);
                   if (cloudProfile) void signOutCloud();
-                  if (isSignedIn) void libraryController.signOut();
                 }}
               >
                 <LoginIcon size={16} aria-hidden="true" />

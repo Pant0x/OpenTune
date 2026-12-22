@@ -24,6 +24,15 @@ export interface LocalPlaylist {
   paths: string[];
   /** A cover the user picked. Absent means the bundled placeholder. */
   artworkPath?: string;
+  description?: string;
+  sourceKind?: "local" | "imported" | "community";
+  sourceUrl?: string;
+  sourceProvider?: string;
+  origin?: "created" | "imported" | "saved";
+  cloudId?: string;
+  communitySourceId?: string;
+  publishedAt?: string;
+  updatedAt?: number;
   /**
    * Files hidden from this playlist even though a folder in `paths` still contains them.
    *
@@ -85,6 +94,15 @@ function normalizePlaylist(value: unknown): LocalPlaylist | null {
     artworkPath,
     excludedPaths: Array.from(new Set(excluded.map((path) => path.trim()))),
     privacy: candidate.privacy === "public" ? "public" : "private",
+    description: typeof candidate.description === "string" && candidate.description.trim() ? candidate.description : undefined,
+    sourceKind: candidate.sourceKind === "imported" || candidate.sourceKind === "community" ? candidate.sourceKind : "local",
+    sourceUrl: typeof candidate.sourceUrl === "string" && candidate.sourceUrl.trim() ? candidate.sourceUrl : undefined,
+    sourceProvider: typeof candidate.sourceProvider === "string" && candidate.sourceProvider.trim() ? candidate.sourceProvider : undefined,
+    origin: candidate.origin === "imported" || candidate.origin === "saved" ? candidate.origin : "created",
+    cloudId: typeof candidate.cloudId === "string" && candidate.cloudId.trim() ? candidate.cloudId : undefined,
+    communitySourceId: typeof candidate.communitySourceId === "string" && candidate.communitySourceId.trim() ? candidate.communitySourceId : undefined,
+    publishedAt: typeof candidate.publishedAt === "string" ? candidate.publishedAt : undefined,
+    updatedAt: typeof candidate.updatedAt === "number" ? candidate.updatedAt : undefined,
   };
 }
 
@@ -108,7 +126,13 @@ export function readLocalPlaylists(): LocalPlaylist[] {
   }
 }
 
-export function writeLocalPlaylists(playlists: LocalPlaylist[]): void {
+function emitCloudDirty(detail: { kind: "playlist" | "library" | "playlist-delete"; playlistId?: string }) {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("opentune:cloud-dirty", { detail }));
+  }
+}
+
+export function writeLocalPlaylists(playlists: LocalPlaylist[], dirtyPlaylistId?: string): void {
   queueMicrotask(syncLocalAudioWatcher);
   if (typeof window === "undefined") return;
   const raw = JSON.stringify(playlists);
@@ -117,6 +141,7 @@ export function writeLocalPlaylists(playlists: LocalPlaylist[]): void {
   cachedRaw = raw;
   cachedPlaylists = playlists;
   listeners.forEach((listener) => listener());
+  if (dirtyPlaylistId) emitCloudDirty({ kind: "playlist", playlistId: dirtyPlaylistId });
 }
 
 function normalizeStoredTrack(value: unknown): Track | null {
@@ -170,7 +195,7 @@ export function readLocalPlaylistTracks(): Record<string, Track[]> {
   }
 }
 
-export function writeLocalPlaylistTracks(playlistTracks: Record<string, Track[]>): void {
+export function writeLocalPlaylistTracks(playlistTracks: Record<string, Track[]>, dirtyPlaylistId?: string): void {
   if (typeof window === "undefined") return;
   const raw = JSON.stringify(playlistTracks);
   writeLocalStorageJson(LOCAL_PLAYLIST_TRACKS_STORAGE_KEY, playlistTracks);
@@ -178,6 +203,7 @@ export function writeLocalPlaylistTracks(playlistTracks: Record<string, Track[]>
   cachedPlaylistTracksRaw = raw;
   cachedPlaylistTracks = playlistTracks;
   listeners.forEach((listener) => listener());
+  if (dirtyPlaylistId) emitCloudDirty({ kind: "playlist", playlistId: dirtyPlaylistId });
 }
 
 function readTrackOrder(): Record<string, string[]> {
@@ -331,7 +357,7 @@ export function createLocalPlaylist(name: string): LocalPlaylist {
     name: trimmedName,
     paths: [],
   };
-  writeLocalPlaylists([playlist, ...readLocalPlaylists()]);
+  writeLocalPlaylists([playlist, ...readLocalPlaylists()], playlist.id);
   return playlist;
 }
 
@@ -342,12 +368,12 @@ export function renameLocalPlaylist(id: string, name: string): void {
   const next = playlists.map((playlist) =>
     playlist.id === id ? { ...playlist, name: trimmed } : playlist,
   );
-  writeLocalPlaylists(next);
+  writeLocalPlaylists(next, id);
 }
 
 export function deleteLocalPlaylist(id: string): void {
   const playlists = readLocalPlaylists().filter((playlist) => playlist.id !== id);
-  writeLocalPlaylists(playlists);
+  writeLocalPlaylists(playlists); emitCloudDirty({kind:'playlist-delete', playlistId:id});
   // Clean up stored tracks and order for this playlist
   const tracks = readLocalPlaylistTracks();
   const { [id]: _removedTracks, ...remainingTracks } = tracks;
@@ -369,7 +395,7 @@ export function addLocalPlaylistPath(id: string, path: string): void {
         excludedPaths: (playlist.excludedPaths ?? []).filter((item) => item !== trimmedPath),
       }
       : playlist
-  ));
+  ), id);
 }
 
 /**
@@ -390,7 +416,7 @@ export function removeLocalPlaylistTrack(id: string, filePath: string): void {
         excludedPaths: Array.from(new Set([...(playlist.excludedPaths ?? []), trimmedPath])),
       }
       : playlist
-  ));
+  ), id);
 }
 
 export function removeLocalPlaylistPath(id: string, path: string): void {
@@ -398,7 +424,7 @@ export function removeLocalPlaylistPath(id: string, path: string): void {
     playlist.id === id
       ? { ...playlist, paths: playlist.paths.filter((item) => item !== path) }
       : playlist
-  ));
+  ), id);
 }
 
 export function localPlaylistToPlaylist(playlist: LocalPlaylist): Playlist {
@@ -425,7 +451,7 @@ export function setLocalPlaylistArtwork(playlistId: string, artworkPath: string 
     playlist.id === playlistId
       ? { ...playlist, artworkPath: artworkPath ?? undefined }
       : playlist);
-  writeLocalPlaylists(next);
+  writeLocalPlaylists(next, playlistId);
 }
 
 /** Sets privacy (public vs private) for a local playlist. */
@@ -433,9 +459,9 @@ export function setLocalPlaylistPrivacy(playlistId: string, privacy: "public" | 
   const playlists = readLocalPlaylists();
   const next = playlists.map((playlist) =>
     playlist.id === playlistId
-      ? { ...playlist, privacy }
+      ? { ...playlist, privacy, updatedAt: Date.now(), publishedAt: privacy === "public" ? (playlist.publishedAt ?? new Date().toISOString()) : undefined }
       : playlist);
-  writeLocalPlaylists(next);
+  writeLocalPlaylists(next, playlistId);
 }
 
 /**
@@ -552,7 +578,7 @@ export function addLocalTrackToPlaylist(
   writeLocalPlaylistTracks({
     ...playlistTracks,
     [playlist.id]: [...tracks, localTrack],
-  });
+  }, playlist.id);
   return "added";
 }
 
@@ -576,7 +602,7 @@ export function addTracksToLocalPlaylist(
   writeLocalPlaylistTracks({
     ...playlistTracks,
     [playlist.id]: [...existing, ...newTracks],
-  });
+  }, playlist.id);
   return newTracks.length;
 }
 
@@ -595,7 +621,7 @@ export function removeLocalTrackFromPlaylist(track: Track, playlist: Playlist): 
   } else {
     delete nextPlaylistTracks[playlist.id];
   }
-  writeLocalPlaylistTracks(nextPlaylistTracks);
+  writeLocalPlaylistTracks(nextPlaylistTracks, playlist.id);
 }
 
 export function reorderLocalPlaylistTracks(
@@ -618,6 +644,7 @@ export function reorderLocalPlaylistTracks(
     ...order,
     [playlistId]: nextOrder,
   });
+  emitCloudDirty({ kind: "playlist", playlistId });
 }
 
 export async function getLocalPlaylistTrackPage(playlist: Playlist): Promise<TrackPage> {

@@ -11,9 +11,7 @@ import {
   LogoutIcon,
   PencilIcon,
   UserIcon,
-  YouTubeMusicIcon,
 } from "@/ui/icons";
-import { useLibraryState, libraryController } from "../../player/playerStore";
 
 interface ProfilePageProps {
   onBack: () => void;
@@ -69,9 +67,6 @@ export function ProfilePage({ onBack, onOpenSettings }: ProfilePageProps) {
     signOut,
   } = useAuthProfile();
 
-  const libraryState = useLibraryState();
-  const ytAccount = libraryState.library?.account;
-  const isYouTubeConnected = Boolean(ytAccount) && libraryState.status !== "signed-out";
 
   // Username edit state
   const [isEditingUsername, setIsEditingUsername] = useState(false);
@@ -285,12 +280,7 @@ export function ProfilePage({ onBack, onOpenSettings }: ProfilePageProps) {
                 )}
               </span>
 
-              {isYouTubeConnected && (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-red-500/10 text-red-400 border border-red-500/20 shadow-xs">
-                  <YouTubeMusicIcon size={14} />
-                  <span>YouTube Connected</span>
-                </span>
-              )}
+
             </div>
 
             {/* Username Display & Edit */}
@@ -361,7 +351,6 @@ export function ProfilePage({ onBack, onOpenSettings }: ProfilePageProps) {
                 type="button"
                 onClick={() => {
                   void signOut();
-                  if (isYouTubeConnected) void libraryController.signOut();
                   onBack();
                 }}
                 className="flex items-center gap-1.5 rounded-full bg-destructive/10 hover:bg-destructive/20 border border-destructive/20 text-destructive text-xs font-semibold px-4 py-2 transition shadow-xs cursor-pointer"

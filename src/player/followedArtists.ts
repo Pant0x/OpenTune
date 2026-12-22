@@ -102,6 +102,7 @@ function persist(keys: Set<string>) {
     }
   }
   void setAppSetting(TOUCHED_KEY, cachedTouchedAt);
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("opentune:cloud-dirty", { detail: { kind: "library" } }));
 
   notify();
 }

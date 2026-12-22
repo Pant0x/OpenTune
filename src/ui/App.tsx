@@ -100,13 +100,11 @@ import { clearCache } from "../internal/cache";
 import {
   Onboarding,
   OnboardingCompleteToast,
-  KeychainNotice,
   OnboardingWelcome,
   nextOnboardingStep,
   previousOnboardingStep,
   type OnboardingStep,
 } from "./components/Onboarding";
-import { isMacOS } from "./platform";
 import { useReduceMotion } from "./settings/renderEffects";
 
 import { listen } from "@tauri-apps/api/event";
@@ -115,6 +113,7 @@ import { parsePlaylistShareLink, registerSharedPlaylist } from "../player/playli
 import { importSpotifyPlaylist } from "../player/playlistTransfer";
 import { isTauriEnvironment } from "../lib/oauthService";
 import { useAuthProfile } from "../lib/authProfile";
+import { initCloudLibrarySync } from "../player/cloudLibrarySync";
 import { enterGuestMode, exitGuestMode, useGuestMode } from "../lib/guestMode";
 import { logInternalWarn } from "../internal/logging";
 import { setAutostartEnabled } from "./settings/autostart";
@@ -128,7 +127,6 @@ import { UpdateToast } from "./components/UpdateToast";
 import { checkForUpdates, isUpdateSnoozed, type UpdateInfo } from "../internal/updateChecker";
 const ONBOARDING_COMPLETE_KEY = "amber:onboarding-complete";
 const ONBOARDING_COMPLETE_SETTING_KEY = "onboardingComplete";
-const KEYCHAIN_NOTICE_COMPLETE_KEY = "amber:keychain-notice-complete";
 const MOUSE_BACK_BUTTON = 3;
 const MOUSE_FORWARD_BUTTON = 4;
 /** How often the session is written purely to keep the restored playback position fresh. */
@@ -209,17 +207,6 @@ function clearLocalOnboardingComplete(): void {
   }
 }
 
-async function hasStoredYoutubeSession(): Promise<boolean> {
-  if (!isTauriEnvironment()) {
-    try {
-      return Boolean(typeof window !== "undefined" && localStorage.getItem("opentune:web_youtube_cookie"));
-    } catch {
-      return false;
-    }
-  }
-  const cookie = await Promise.allSettled([invoke<string | null>("load_youtube_music_cookie")]);
-  return cookie[0].status === "fulfilled" && cookie[0].value !== null;
-}
 
 export default function App() {
   useDisableContextMenu();
@@ -436,23 +423,8 @@ export default function App() {
   const [onboardingStep, setOnboardingStep] = useState<OnboardingStep | null>(null);
   const [, setOnboardingSearchQuery] = useState("");
   const [showOnboardingComplete, setShowOnboardingComplete] = useState(false);
-  const [showKeychainNotice, setShowKeychainNotice] = useState(
-    () => isMacOS && localStorage.getItem(KEYCHAIN_NOTICE_COMPLETE_KEY) !== "true"
-  );
   const [showOnboardingWelcome, setShowOnboardingWelcome] = useState(false);
 
-  useEffect(() => {
-    if (isMacOS) {
-      void getAppSetting<boolean>(KEYCHAIN_NOTICE_COMPLETE_KEY).then((done) => {
-        if (done) {
-          setShowKeychainNotice(false);
-          try {
-            localStorage.setItem(KEYCHAIN_NOTICE_COMPLETE_KEY, "true");
-          } catch {}
-        }
-      });
-    }
-  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -588,8 +560,6 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (showKeychainNotice) return;
-
     let active = true;
 
     const loadOnboardingCompletion = async () => {
@@ -606,12 +576,6 @@ export default function App() {
         return;
       }
 
-      if (await hasStoredYoutubeSession()) {
-        if (!active) return;
-        markOnboardingComplete(false);
-        return;
-      }
-
       if (!active) return;
       setOnboardingComplete(false);
       setOnboardingStep("open-search");
@@ -622,7 +586,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [markOnboardingComplete, showKeychainNotice]);
+  }, [markOnboardingComplete]);
 
   useMediaSession(playerState, playerController);
 
@@ -639,13 +603,16 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (showKeychainNotice) return;
     void libraryController.initialize();
-  }, [showKeychainNotice]);
+  }, []);
+
+  useEffect(() => {
+    initCloudLibrarySync();
+  }, []);
 
   useEffect(() => {
     if (libraryState.status !== "error" || !libraryState.error) return;
-    const message = `YouTube Music sign-in or library sync failed:\n\n${libraryState.error}`;
+    const message = `Library sync failed:\n\n${libraryState.error}`;
     if (lastErrorAlertRef.current === message) return;
     lastErrorAlertRef.current = message;
     logInternalWarn("App library error", { error: libraryState.error });
@@ -1327,13 +1294,7 @@ export default function App() {
     playerUIStore.setQueueOpen(!playerUIState.isQueueOpen);
   };
 
-  const handleKeychainNoticeContinue = () => {
-    try {
-      localStorage.setItem(KEYCHAIN_NOTICE_COMPLETE_KEY, "true");
-    } catch {}
-    void setAppSetting(KEYCHAIN_NOTICE_COMPLETE_KEY, true);
-    setShowKeychainNotice(false);
-  };
+
 
   useEffect(() => {
     const preventTabFocusTraversal = (event: KeyboardEvent) => {
@@ -1982,9 +1943,7 @@ export default function App() {
         onOpenPlaylist={handleNavigatePlaylist}
         onQueryChange={setOnboardingSearchQuery}
       /> */}
-      {showKeychainNotice ? (
-        <KeychainNotice onContinue={handleKeychainNoticeContinue} />
-      ) : (
+      {(
         <>
           {showOnboardingWelcome && (
             <OnboardingWelcome />

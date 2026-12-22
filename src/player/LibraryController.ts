@@ -43,6 +43,7 @@ import {
   removeLocalTrackFromPlaylist,
 } from "./localPlaylists";
 import { getSharedPlaylist } from "./playlistShare";
+import { fetchCommunityPlaylistTracks, incrementCommunityPlayCount } from "./cloudLibrarySync";
 import {
   buildLocalLibrarySnapshot,
   getLocalLibraryData,
@@ -170,15 +171,21 @@ export class LibraryController {
       return this.initializationPromise;
     }
 
-    this.dataSource.onAuthExpired?.(() => this.markSessionExpired());
-    this.dataSource.onAuthConfirmed?.((at) => this.setState({ sessionConfirmedAt: at }));
-    this.setState({ library: buildLocalLibrarySnapshot() });
+    // Local-first: OpenTune account/cloud sync owns identity. YouTube account/session
+    // UI is removed; playback/search still use innerTube directly.
+    this.setState({ library: buildLocalLibrarySnapshot(), status: "loading" });
     this.initializationPromise = Promise.all([
       this.hydrateDislikedTrackIds(),
       hydrateLocalLibraryStore(),
     ]).then(() => {
-      this.setState({ library: buildLocalLibrarySnapshot(this.state.library?.account) });
-      return this.restoreSession();
+      this.setState({
+        status: "ready",
+        library: this.buildMergedLibrarySnapshot(),
+        authPrompt: null,
+        authProgress: null,
+        error: null,
+        sessionConfirmedAt: null,
+      });
     });
     return this.initializationPromise;
   }
@@ -317,62 +324,6 @@ export class LibraryController {
       librarySongs: remote.librarySongs ?? [],
       recentlyPlayed: remote.recentlyPlayed ?? [],
     };
-  }
-
-  private async restoreSession(): Promise<void> {
-    try {
-      const cachedLibrary = await this.dataSource.getCachedLibrary?.();
-      this.lastRemoteLibrary = cachedLibrary?.account && cachedLibrary.account.name !== "Local"
-        ? cachedLibrary
-        : null;
-      this.setState({
-        library: this.buildMergedLibrarySnapshot(this.lastRemoteLibrary),
-        status: "restoring",
-        sessionConfirmedAt: null,
-        error: null,
-      });
-
-      /*
-       * A missing stored credential is not the same thing as a missing sign-in. The keyring
-       * entry can fail to read, be half-written, or have been dropped by a migration, while the
-       * sign-in webview's own Google session is still perfectly alive — so the durable record is
-       * asked before the user is. Costs a hidden window on a path that was otherwise a prompt.
-       */
-      const restored = await this.dataSource.restoreSession?.()
-        || await this.dataSource.refreshSession?.();
-      if (!restored) {
-        this.lastRemoteLibrary = null;
-        this.setState({
-          status: "signed-out",
-          library: buildLocalLibrarySnapshot(),
-          authPrompt: null,
-          error: null,
-          sessionConfirmedAt: null,
-        });
-        return;
-      }
-
-      this.setState({
-        status: "ready",
-        library: this.buildMergedLibrarySnapshot(this.lastRemoteLibrary),
-        sessionConfirmedAt: Date.now(),
-        error: null,
-      });
-
-      try {
-        await this.refresh({ background: Boolean(this.state.library?.account), suppressFailure: true });
-      } catch (err) {
-        if (err instanceof AuthExpiredError) {
-          this.setSessionExpired();
-        } else {
-          logInternalInfo("LibraryController initial background refresh failed, cached library remains", {
-            error: String(err),
-          });
-        }
-      }
-    } catch (error) {
-      this.setFailure("Unable to restore your YouTube Music session.", error);
-    }
   }
 
   async signIn(): Promise<void> {
@@ -828,6 +779,13 @@ export class LibraryController {
       return [];
     }
 
+    if (playlist.id.startsWith("community-playlist:")) {
+      const tracks = await fetchCommunityPlaylistTracks(playlist.id);
+      void incrementCommunityPlayCount(playlist.id);
+      onUpdate?.(tracks);
+      return tracks;
+    }
+
     if (isLocalPlaylist(playlist)) {
       const page = await getLocalPlaylistTrackPage(playlist);
       if (page.tracks.length > 0) onUpdate?.(page.tracks);
@@ -858,6 +816,14 @@ export class LibraryController {
     if (playlist.id.startsWith("shared-playlist:")) {
       const found = getSharedPlaylist(playlist.id);
       const tracks = pageKey ? [] : (found?.tracks ?? []);
+      const page = { tracks, hasMore: false };
+      if (tracks.length > 0) onUpdate?.(page);
+      return page;
+    }
+
+    if (playlist.id.startsWith("community-playlist:")) {
+      const tracks = pageKey ? [] : await fetchCommunityPlaylistTracks(playlist.id);
+      if (!pageKey) void incrementCommunityPlayCount(playlist.id);
       const page = { tracks, hasMore: false };
       if (tracks.length > 0) onUpdate?.(page);
       return page;

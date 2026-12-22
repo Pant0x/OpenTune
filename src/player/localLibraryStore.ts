@@ -123,6 +123,9 @@ function persistLocalLibrary(data: LocalLibraryData): void {
     }
   }
   void setAppSetting(STORAGE_KEY, data);
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("opentune:cloud-dirty", { detail: { kind: "library" } }));
+  }
 }
 
 export function getLocalLibraryData(): LocalLibraryData {

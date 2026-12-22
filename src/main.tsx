@@ -4,6 +4,7 @@ import App from "./ui/App";
 import { ErrorBoundary } from "./ui/components/ErrorBoundary";
 import "./ui/styles/global.css";
 import { logInternalError, logInternalInfo } from "./internal/logging";
+import { preloadAppSettings } from "./internal/appSettings";
 import { applyPaperPcMode, hydratePaperPcMode } from "./ui/settings/paperPcMode";
 import { applyTheme, hydrateTheme, watchSystemTheme } from "./ui/settings/theme";
 import {
@@ -27,7 +28,7 @@ import { hydrateHiddenPlaylists } from "./ui/settings/hiddenPlaylists";
 import { hydratePinnedPlaylists } from "./ui/settings/pinnedPlaylists";
 import { hydrateOutputDevice } from "./ui/settings/audioOutputDevice";
 import { hydrateUserStatus } from "./lib/userStatus";
-import { hydrateYouTubeAccountSettings } from "./ui/settings/youtubeAccount";
+// YouTube account sync UI removed; playback uses innerTube directly.
 import { notifyLocalPlaylistsChanged, syncLocalAudioWatcher } from "./player/localPlaylists";
 import { listen } from "@tauri-apps/api/event";
 import { hydrateDiscordSettings } from "./ui/settings/discord";
@@ -224,7 +225,9 @@ void applyNativeWindowControls();
 void hydrateMainWindowGeometry().then(restoreMainWindowGeometry).catch((error) => {
   logInternalError("mainWindowGeometry.restore failed", error);
 });
-void Promise.all([
+void (async () => {
+  await preloadAppSettings();
+  await Promise.all([
   hydratePaperPcMode(),
   hydrateRenderEffects(),
   hydrateTheme(),
@@ -243,7 +246,6 @@ void Promise.all([
   hydratePinnedPlaylists(),
   // Same reason: a fresh Rust process opens the OS default device until told otherwise.
   hydrateOutputDevice(),
-  hydrateYouTubeAccountSettings(),
   hydrateUserStatus(),
   hydrateDiscordSettings(),
   hydrateSidebarSettings(),
@@ -270,7 +272,8 @@ void Promise.all([
   hydrateFriendsListeningSettings(),
   hydrateExternalApiSettings(),
   hydratePlayerUISettings(),
-]).catch((error) => {
+  ]);
+})().catch((error) => {
   logInternalError("settings hydration failed", error);
 });
 
