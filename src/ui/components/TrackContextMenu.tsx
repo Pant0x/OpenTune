@@ -325,28 +325,46 @@ export function TrackContextMenuProvider({
     void playerController.playTrackById(track.id, [track], true);
   };
 
-  const copyLink = async () => {
+  const copyPlatformLink = async (platform: "opentune" | "spotify" | "youtube" | "soundcloud") => {
     if (!track) return;
     const selectedTrack = track;
     setMenuPosition(null);
-    showPersistentToast("Creating share link...");
+    const query = `${selectedTrack.title || ""} ${selectedTrack.artist || ""}`.trim();
+    const encodedQuery = encodeURIComponent(query);
     try {
-      const shareUrl =
-        selectedTrack.source === "youtube" && selectedTrack.id
-          ? buildSmartTrackShareUrl(selectedTrack)
-          : selectedTrack.source === "soundcloud"
+      let shareUrl = "";
+      let label = "Share link";
+      if (platform === "opentune") {
+        if (selectedTrack.source === "youtube" && selectedTrack.id) {
+          shareUrl = `opentune://watch?v=${encodeURIComponent(selectedTrack.id)}`;
+        } else {
+          shareUrl = buildSmartTrackShareUrl(selectedTrack);
+        }
+        label = "OpenTune link";
+      } else if (platform === "spotify") {
+        shareUrl = await SpotifyService.getSharableLink({
+          type: "track",
+          title: selectedTrack.title,
+          artist: selectedTrack.artist,
+          id: selectedTrack.spotifyId || (selectedTrack.source === "spotify" ? selectedTrack.id : undefined),
+          fallbackUrl: `https://open.spotify.com/search/${encodedQuery}`,
+        });
+        label = "Spotify link";
+      } else if (platform === "youtube") {
+        shareUrl =
+          selectedTrack.source === "youtube" && selectedTrack.id
+            ? `https://music.youtube.com/watch?v=${encodeURIComponent(selectedTrack.id)}`
+            : `https://music.youtube.com/search?q=${encodedQuery}`;
+        label = "YouTube link";
+      } else if (platform === "soundcloud") {
+        shareUrl =
+          selectedTrack.source === "soundcloud"
             ? buildSmartTrackShareUrl(selectedTrack)
-            : selectedTrack.source === "local"
-              ? buildSmartTrackShareUrl(selectedTrack)
-              : await SpotifyService.getSharableLink({
-                  type: "track",
-                  title: selectedTrack.title,
-                  artist: selectedTrack.artist,
-                  id: selectedTrack.spotifyId || selectedTrack.id,
-                  fallbackUrl: buildSmartTrackShareUrl(selectedTrack),
-                });
+            : `https://soundcloud.com/search?q=${encodedQuery}`;
+        label = "SoundCloud link";
+      }
       await navigator.clipboard.writeText(shareUrl);
-      showToast("Track link copied");
+      showToast(`${label} copied`);
     } catch {
       showToast("Unable to copy the link.", 4000);
     }
@@ -749,10 +767,46 @@ export function TrackContextMenuProvider({
             </button>
           )}
           {canCopySelectedTrackLink && (
-            <button type="button" role="menuitem" className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm text-foreground transition-colors hover:bg-card disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring" onClick={() => void copyLink()}>
-              <LinkIcon size={18} aria-hidden="true" />
-              <span className="flex-1">Copy link</span>
-            </button>
+            <div className="flex flex-col gap-1 px-2.5 py-1.5">
+              <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+                <LinkIcon size={14} aria-hidden="true" />
+                <span>Share link as</span>
+              </div>
+              <div className="grid grid-cols-2 gap-1">
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => void copyPlatformLink("opentune")}
+                  className="rounded-md bg-white/5 px-2 py-1 text-xs font-medium text-foreground transition-colors hover:bg-card cursor-pointer"
+                >
+                  OpenTune
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => void copyPlatformLink("spotify")}
+                  className="rounded-md bg-white/5 px-2 py-1 text-xs font-medium text-foreground transition-colors hover:bg-card cursor-pointer"
+                >
+                  Spotify
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => void copyPlatformLink("youtube")}
+                  className="rounded-md bg-white/5 px-2 py-1 text-xs font-medium text-foreground transition-colors hover:bg-card cursor-pointer"
+                >
+                  YouTube
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => void copyPlatformLink("soundcloud")}
+                  className="rounded-md bg-white/5 px-2 py-1 text-xs font-medium text-foreground transition-colors hover:bg-card cursor-pointer"
+                >
+                  SoundCloud
+                </button>
+              </div>
+            </div>
           )}
           {canCopySelectedTrackLink && (
             <button
