@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { cn, formatCompactNumber } from "@/lib/utils";
-import { ClockIcon, CloseIcon, HeartActiveIcon, MenuDotsIcon, SearchIcon, ShareIcon } from "@/ui/icons";
+import { ClockIcon, CloseIcon, HeartActiveIcon, SearchIcon, ShareIcon } from "@/ui/icons";
 import { Tooltip } from "@/components/motion/tooltip";
 import { TrackRow } from "../components/TrackRow";
 import { TrackListSkeleton } from "../components/Skeleton";
@@ -685,7 +685,9 @@ export function AlbumView({
                         setIsAlbumMenuOpen(false);
                         const q = encodeURIComponent(`${album.title || ""} ${album.artist || ""}`.trim());
                         void navigator.clipboard.writeText(`https://open.spotify.com/search/${q}`);
-                        showToast("Spotify album link copied");
+                        setToast("Spotify album link copied");
+                        if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+                        toastTimerRef.current = window.setTimeout(() => setToast(null), 3000);
                       }}
                       className="rounded-lg bg-[#1DB954]/15 border border-[#1DB954]/30 px-2.5 py-1.5 text-xs font-semibold text-[#1DB954] hover:bg-[#1DB954]/25 transition-colors cursor-pointer"
                     >
@@ -696,9 +698,12 @@ export function AlbumView({
                       onClick={() => {
                         setIsAlbumMenuOpen(false);
                         const q = encodeURIComponent(`${album.title || ""} ${album.artist || ""}`.trim());
-                        const url = id ? `https://music.youtube.com/browse/${encodeURIComponent(id)}` : `https://music.youtube.com/search?q=${q}`;
+                        const albumId = album.playlistId || album.id;
+                        const url = albumId ? `https://music.youtube.com/browse/${encodeURIComponent(albumId)}` : `https://music.youtube.com/search?q=${q}`;
                         void navigator.clipboard.writeText(url);
-                        showToast("YouTube album link copied");
+                        setToast("YouTube album link copied");
+                        if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+                        toastTimerRef.current = window.setTimeout(() => setToast(null), 3000);
                       }}
                       className="rounded-lg bg-[#FF0000]/15 border border-[#FF0000]/30 px-2.5 py-1.5 text-xs font-semibold text-[#ff4e4e] hover:bg-[#FF0000]/25 transition-colors cursor-pointer"
                     >
@@ -710,7 +715,9 @@ export function AlbumView({
                         setIsAlbumMenuOpen(false);
                         const q = encodeURIComponent(`${album.title || ""} ${album.artist || ""}`.trim());
                         void navigator.clipboard.writeText(`https://soundcloud.com/search?q=${q}`);
-                        showToast("SoundCloud link copied");
+                        setToast("SoundCloud link copied");
+                        if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+                        toastTimerRef.current = window.setTimeout(() => setToast(null), 3000);
                       }}
                       className="rounded-lg bg-[#FF5500]/15 border border-[#FF5500]/30 px-2.5 py-1.5 text-xs font-semibold text-[#ff7733] hover:bg-[#FF5500]/25 transition-colors cursor-pointer"
                     >
