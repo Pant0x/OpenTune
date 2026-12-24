@@ -4,6 +4,7 @@ import { SpinnerSteps } from "@/components/motion/loader";
 import { cn } from "@/lib/utils";
 import { MaximizeSquareMinimalisticIcon, PlayActiveIcon, SidebarMinimalisticIcon } from "@/ui/icons";
 import { tauriFetch } from "../../../datasource/youtube/tauriFetch";
+import { isTauriEnvironment } from "../../../lib/oauthService";
 import { usePlayerSelector } from "../../../player/playerStore";
 import { getVideoArtworkFallback } from "../../../datasource/youtube/artwork";
 import { SpotifyService } from "../../../services/SpotifyService";
@@ -117,14 +118,21 @@ export function PlayerBar({ onToggleLyrics, onToggleQueue: _onToggleQueue, isQue
         return false;
       }
 
-      const checks = await Promise.allSettled(
-        CONNECTION_CHECK_URLS.map((url) =>
-          tauriFetch(url, {
-            cache: "no-store",
-            method: "GET",
-          })
-        ),
-      );
+      const checks = isTauriEnvironment()
+        ? await Promise.allSettled(
+            CONNECTION_CHECK_URLS.map((url) =>
+              tauriFetch(url, {
+                cache: "no-store",
+                method: "GET",
+              }),
+            ),
+          )
+        : await Promise.allSettled([
+            fetch("/icon.png", {
+              cache: "no-store",
+              method: "HEAD",
+            }),
+          ]);
       const connected = checks.some((result) => result.status === "fulfilled");
       if (connected) {
         updateConnectionState(true);

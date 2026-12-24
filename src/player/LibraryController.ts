@@ -173,6 +173,11 @@ export class LibraryController {
 
     // Local-first: OpenTune account/cloud sync owns identity. YouTube account/session
     // UI is removed; playback/search still use innerTube directly.
+    if (typeof window !== "undefined") {
+      window.addEventListener("opentune:local-library-synced", () => {
+        this.setState({ library: this.buildMergedLibrarySnapshot() });
+      });
+    }
     this.setState({ library: buildLocalLibrarySnapshot(), status: "loading" });
     this.initializationPromise = Promise.all([
       this.hydrateDislikedTrackIds(),

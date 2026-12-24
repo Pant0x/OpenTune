@@ -18,6 +18,8 @@ import {
 import { getAppSetting, setAppSetting } from "../internal/appSettings";
 import { getStoredProfile } from "../lib/authProfile";
 import { getPlayHistory, mergeRemotePlayHistory } from "./playHistory";
+import { getManualUserStatus, setUserStatus, type UserPresenceStatus } from "../lib/userStatus";
+import { getPinnedPlaylistIds, replacePinnedPlaylistIds } from "../ui/settings/pinnedPlaylists";
 
 export type CloudSyncState = {
   status: "idle" | "syncing" | "error" | "disabled" | "offline";
@@ -424,6 +426,26 @@ async function pushLibrary(userId: string): Promise<void> {
       updated_at: now,
     });
   }
+  rows.push({
+    owner_id: userId,
+    kind: "profile_state",
+    item_key: "prefs_v1",
+    payload: {
+      userStatus: getManualUserStatus(),
+      pinnedPlaylists: getPinnedPlaylistIds(),
+      profileLayout: (() => {
+        try {
+          const raw = localStorage.getItem("opentune:profile-layout:v1");
+          return raw ? JSON.parse(raw) : null;
+        } catch {
+          return null;
+        }
+      })(),
+    },
+    is_deleted: false,
+    client_id: getDeviceId(),
+    updated_at: now,
+  });
   if (rows.length > 0) {
     const { error } = await supabase.from("opentune_library_entries").upsert(rows, { onConflict: "owner_id,kind,item_key" });
     if (error) throw error;
@@ -650,8 +672,14 @@ async function pullRemote(userId: string, options?: { force?: boolean }): Promis
   if (changedPlaylists) writeLocalPlaylists(merged);
   if (changedTracks) writeLocalPlaylistTracks(nextTracks);
 
-  // Pull library entries. Incremental pulls only ask for recently changed rows.
-  const since = !options?.force && meta.lastPulledAt
+  // Pull library entries. Incremental pulls only ask for recently changed rows,
+  // unless forced or the local device is still missing history/liked songs.
+  const localLibSnapshot = getLocalLibraryData();
+  const shouldForceFullPull =
+    Boolean(options?.force) ||
+    !meta.lastPulledAt ||
+    (getPlayHistory().length < 3 && localLibSnapshot.likedSongs.length === 0);
+  const since = !shouldForceFullPull && meta.lastPulledAt
     ? new Date(Date.parse(meta.lastPulledAt) - 5 * 60_000).toISOString()
     : null;
   let libQuery = supabase
@@ -663,32 +691,64 @@ async function pullRemote(userId: string, options?: { force?: boolean }): Promis
   if (since) libQuery = libQuery.gt("updated_at", since);
   const { data: libRows, error: libErr } = await libQuery;
   if (libErr) throw libErr;
+  let pulledLibraryChanged = false;
   for (const row of (libRows ?? []) as any[]) {
     const payload = row.payload;
     if (row.is_deleted) {
       if (row.kind === "liked_track") {
         const id = String(payload?.id ?? row.item_key ?? "").replace(/^track:/, "");
-        if (id) setLocalTrackLiked({ id, title: "", artist: "", source: "youtube" } as Track, false);
+        if (id) {
+          setLocalTrackLiked({ id, title: "", artist: "", source: "youtube" } as Track, false);
+          pulledLibraryChanged = true;
+        }
       } else if (row.kind === "saved_album") {
         const id = String(payload?.id ?? row.item_key ?? "").replace(/^album:/, "");
-        if (id) setLocalAlbumSaved({ id, title: "", artist: "" } as Album, false);
+        if (id) {
+          setLocalAlbumSaved({ id, title: "", artist: "" } as Album, false);
+          pulledLibraryChanged = true;
+        }
       } else if (row.kind === "followed_artist") {
         const name = String(payload?.name ?? row.item_key ?? "").replace(/^artist:/, "");
         const id = String(payload?.id ?? "");
-        if (name || id) setLocalArtistSubscribed({ id, name: name || id } as Artist, false);
+        if (name || id) {
+          setLocalArtistSubscribed({ id, name: name || id } as Artist, false);
+          pulledLibraryChanged = true;
+        }
       }
       continue;
     }
     if (!payload || typeof payload !== "object") continue;
     if (row.kind === "liked_track" && payload.id) {
       setLocalTrackLiked(payload as Track, true);
+      pulledLibraryChanged = true;
     } else if (row.kind === "saved_album" && payload.id) {
       setLocalAlbumSaved(payload as Album, true);
+      pulledLibraryChanged = true;
     } else if (row.kind === "followed_artist" && (payload.id || payload.name)) {
       setLocalArtistSubscribed(payload as Artist, true);
+      pulledLibraryChanged = true;
     } else if (row.kind === "play_history" && Array.isArray(payload.entries)) {
-      mergeRemotePlayHistory(payload.entries);
+      if (mergeRemotePlayHistory(payload.entries)) {
+        pulledLibraryChanged = true;
+      }
+    } else if (row.kind === "profile_state") {
+      if (typeof payload.userStatus === "string") {
+        setUserStatus(payload.userStatus as UserPresenceStatus, { skipCloudDirty: true });
+      }
+      if (Array.isArray(payload.pinnedPlaylists)) {
+        replacePinnedPlaylistIds(payload.pinnedPlaylists as string[], { skipCloudDirty: true });
+      }
+      if (payload.profileLayout && typeof payload.profileLayout === "object") {
+        try {
+          localStorage.setItem("opentune:profile-layout:v1", JSON.stringify(payload.profileLayout));
+          window.dispatchEvent(new Event("opentune:profile-layout:change"));
+        } catch {}
+      }
+      pulledLibraryChanged = true;
     }
+  }
+  if (pulledLibraryChanged && typeof window !== "undefined") {
+    window.dispatchEvent(new Event("opentune:local-library-synced"));
   }
 
   meta.lastPulledAt = new Date().toISOString();

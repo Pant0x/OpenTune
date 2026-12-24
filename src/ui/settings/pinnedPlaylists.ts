@@ -35,7 +35,7 @@ function readIds(): string[] {
   return cached;
 }
 
-function writeIds(ids: string[]): void {
+function writeIds(ids: string[], options?: { skipCloudDirty?: boolean }): void {
   const unique: string[] = [];
   const seen = new Set<string>();
   for (const id of ids) {
@@ -51,7 +51,17 @@ function writeIds(ids: string[]): void {
   writeLocalJsonSetting(STORAGE_KEY, unique);
   if (typeof window !== "undefined") {
     window.dispatchEvent(new Event(CHANGE_EVENT));
+    if (!options?.skipCloudDirty) {
+      window.dispatchEvent(new CustomEvent("opentune:cloud-dirty", { detail: { kind: "library" } }));
+    }
   }
+}
+
+export function replacePinnedPlaylistIds(
+  ids: string[],
+  options?: { skipCloudDirty?: boolean },
+): void {
+  writeIds(ids, options);
 }
 
 function subscribe(callback: () => void) {

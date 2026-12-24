@@ -114,6 +114,7 @@ function readInitialLayout(): ProfileLayoutState {
 function saveLayout(state: ProfileLayoutState): void {
   try {
     localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify(state));
+    window.dispatchEvent(new CustomEvent("opentune:cloud-dirty", { detail: { kind: "library" } }));
   } catch {}
   void setAppSetting(LAYOUT_STORAGE_KEY, state);
 }
@@ -262,6 +263,11 @@ export function ProfilePopupModal({
     (needsReleaseCover ? spotifyNowPlayingCover : currentTrack?.artworkUrl) || currentTrack?.artworkUrl;
 
   const [layout, setLayout] = useState<ProfileLayoutState>(() => readInitialLayout());
+  useEffect(() => {
+    const onLayoutSync = () => setLayout(readInitialLayout());
+    window.addEventListener("opentune:profile-layout:change", onLayoutSync);
+    return () => window.removeEventListener("opentune:profile-layout:change", onLayoutSync);
+  }, []);
   const [draggingId, setDraggingId] = useState<ProfileModuleId | null>(null);
   const [dropZone, setDropZone] = useState<"visible" | "hidden" | null>(null);
   const [isEditing, setIsEditing] = useState(false);

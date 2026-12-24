@@ -225,9 +225,9 @@ export function useAuthProfile() {
             "User";
 
           const avatarUrl =
-            stored?.avatarUrl ||
             meta.avatar_url ||
             meta.picture ||
+            stored?.avatarUrl ||
             identityData.avatar_url ||
             identityData.picture ||
             null;

@@ -84,7 +84,10 @@ export function getUserStatus(): UserPresenceStatus {
   return computeEffectiveStatus(getManualUserStatus());
 }
 
-export function setUserStatus(status: UserPresenceStatus): void {
+export function setUserStatus(
+  status: UserPresenceStatus,
+  options?: { skipCloudDirty?: boolean },
+): void {
   const valid = normalizeStatus(status) ?? "online";
   cachedManualStatus = valid;
   // If user explicitly picks a status, clear auto-idle flag; auto-idle will reapply only when Online.
@@ -97,6 +100,9 @@ export function setUserStatus(status: UserPresenceStatus): void {
   void setAppSetting(STORAGE_KEY, valid);
   startIdleDetection();
   emitStatusChanged();
+  if (!options?.skipCloudDirty && typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("opentune:cloud-dirty", { detail: { kind: "library" } }));
+  }
 }
 
 export async function hydrateUserStatus(): Promise<void> {
