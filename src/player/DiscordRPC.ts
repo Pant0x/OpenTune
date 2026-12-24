@@ -303,8 +303,9 @@ export class DiscordRpcService {
     try {
       logInternalDebug("Discord.pausePlayback", {});
       await invoke("discord_rpc_pause");
-      // Update local state
+      // Update local state and clear dedupe key so the next play/update always pushes to Discord
       this.currentTrackData = { ...this.currentTrackData, isPlaying: false };
+      this.lastSentKey = null;
       await this.stopPeriodicUpdates();
       logInternalDebug("Discord.pausePlayback.success", {});
     } catch (error) {

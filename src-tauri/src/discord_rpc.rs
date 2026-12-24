@@ -157,10 +157,13 @@ impl DiscordRpcManager {
             return self.clear_presence_keep_last();
         }
 
-        // Store the latest presence for reconnection/retry purposes
+        // Store the latest presence for reconnection/retry purposes & clear pause timer
         {
             let mut last = self.last_presence.lock().map_err(|e| e.to_string())?;
             *last = Some(data.clone());
+        }
+        if let Ok(mut paused) = self.paused_at.lock() {
+            *paused = None;
         }
 
         let target_id = resolve_discord_client_id(data.client_id.as_deref());
@@ -288,7 +291,7 @@ impl DiscordRpcManager {
                 "pid": std::process::id(),
                 "activity": activity,
             },
-            "nonce": format!("opentune-{}-{}", std::process::id(), start_ts),
+            "nonce": format!("opentune-{}-{}", std::process::id(), now_millis()),
         });
 
         if let Err(e) = client.send(payload, 1) {
@@ -348,24 +351,18 @@ impl DiscordRpcManager {
         self.clear_presence_keep_last()
     }
 
-    /// Resume presence - restores the activity with the elapsed pause added to the position,
-    /// so Discord's progress bar continues from where playback actually is.
+    /// Resume presence - restores the activity from the exact paused position.
     pub fn resume_presence(&self) -> Result<(), String> {
         let last = {
             let last_lock = self.last_presence.lock().map_err(|e| e.to_string())?;
             last_lock.clone()
         };
-        let paused_for_secs = {
-            let mut paused = self.paused_at.lock().map_err(|e| e.to_string())?;
-            paused.take().map(|at| now_millis().saturating_sub(at) / 1000).unwrap_or(0)
-        };
+        if let Ok(mut paused) = self.paused_at.lock() {
+            *paused = None;
+        }
 
         if let Some(mut data) = last {
             data.is_playing = true;
-            if paused_for_secs > 0 {
-                let target = data.current_time.saturating_add(paused_for_secs);
-                data.current_time = if data.duration > 0 { target.min(data.duration) } else { target };
-            }
             self.update_presence(data)
         } else {
             Ok(())
