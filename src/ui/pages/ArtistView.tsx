@@ -879,7 +879,7 @@ export function ArtistView({
   return (
     <div className="relative flex flex-col gap-10 pb-20 w-full max-w-full">
       {/* 1:1 Liner Panoramic Hero Header flush with the single rounded container */}
-      <section className="relative isolate -mx-6 -mt-5 min-h-[340px] flex flex-col justify-end overflow-hidden px-6 pb-6 pt-12">
+      <section className="relative isolate -mx-6 -mt-5 min-h-[340px] flex flex-col justify-end px-6 pb-6 pt-12">
         {/* Seamless Liner-style vertical mask & radial vignette into #0a0a0a */}
         <div
           className="pointer-events-none absolute inset-0 z-0 overflow-hidden bg-[#141414]"

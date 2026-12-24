@@ -659,24 +659,64 @@ export function AlbumView({
                 type="button"
                 onClick={() => setIsAlbumMenuOpen((prev) => !prev)}
                 className="flex size-11 items-center justify-center rounded-full bg-card text-muted-foreground hover:text-foreground hover:bg-muted transition-colors border border-border/40 focus-visible:outline-none cursor-pointer"
-                aria-label="More album options"
+                aria-label="Share album"
+                title="Share album"
               >
-                <MenuDotsIcon size={18} />
+                <ShareIcon size={18} />
               </button>
 
               {isAlbumMenuOpen && (
-                <div className="absolute left-0 top-full mt-2 z-50 w-52 rounded-xl bg-zinc-900/95 border border-white/10 p-1.5 shadow-2xl backdrop-blur-md animate-in fade-in zoom-in-95 duration-150">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsAlbumMenuOpen(false);
-                      void copyAlbumShareLink();
-                    }}
-                    className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm font-medium text-white hover:bg-white/10 transition-colors cursor-pointer"
-                  >
-                    <ShareIcon size={16} className="text-zinc-300" />
-                    <span>Share album</span>
-                  </button>
+                <div className="absolute left-0 top-full mt-2 z-50 w-56 rounded-xl bg-zinc-900/95 border border-white/10 p-2 shadow-2xl backdrop-blur-md animate-in fade-in zoom-in-95 duration-150">
+                  <div className="px-1.5 pb-1.5 text-[11px] font-medium text-muted-foreground">Share album as</div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsAlbumMenuOpen(false);
+                        void copyAlbumShareLink();
+                      }}
+                      className="rounded-lg bg-[#ff4d5a]/15 border border-[#ff4d5a]/30 px-2.5 py-1.5 text-xs font-semibold text-[#ff6b76] hover:bg-[#ff4d5a]/25 transition-colors cursor-pointer"
+                    >
+                      OpenTune
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsAlbumMenuOpen(false);
+                        const q = encodeURIComponent(`${album.title || ""} ${album.artist || ""}`.trim());
+                        void navigator.clipboard.writeText(`https://open.spotify.com/search/${q}`);
+                        showToast("Spotify album link copied");
+                      }}
+                      className="rounded-lg bg-[#1DB954]/15 border border-[#1DB954]/30 px-2.5 py-1.5 text-xs font-semibold text-[#1DB954] hover:bg-[#1DB954]/25 transition-colors cursor-pointer"
+                    >
+                      Spotify
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsAlbumMenuOpen(false);
+                        const q = encodeURIComponent(`${album.title || ""} ${album.artist || ""}`.trim());
+                        const url = id ? `https://music.youtube.com/browse/${encodeURIComponent(id)}` : `https://music.youtube.com/search?q=${q}`;
+                        void navigator.clipboard.writeText(url);
+                        showToast("YouTube album link copied");
+                      }}
+                      className="rounded-lg bg-[#FF0000]/15 border border-[#FF0000]/30 px-2.5 py-1.5 text-xs font-semibold text-[#ff4e4e] hover:bg-[#FF0000]/25 transition-colors cursor-pointer"
+                    >
+                      YouTube
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsAlbumMenuOpen(false);
+                        const q = encodeURIComponent(`${album.title || ""} ${album.artist || ""}`.trim());
+                        void navigator.clipboard.writeText(`https://soundcloud.com/search?q=${q}`);
+                        showToast("SoundCloud link copied");
+                      }}
+                      className="rounded-lg bg-[#FF5500]/15 border border-[#FF5500]/30 px-2.5 py-1.5 text-xs font-semibold text-[#ff7733] hover:bg-[#FF5500]/25 transition-colors cursor-pointer"
+                    >
+                      SoundCloud
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
