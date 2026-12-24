@@ -1209,7 +1209,7 @@ function PremiumSquareCard({
           {isPlaying ? (
             <PauseActiveIcon size={15} />
           ) : (
-            <PlayActiveIcon size={15} className="ml-0.5" />
+            <PlayActiveIcon size={15} />
           )}
         </button>
       </div>
