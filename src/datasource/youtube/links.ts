@@ -100,6 +100,21 @@ export function isVideoId(value: string | null | undefined): value is string {
  * a query that merely mentions youtube should still be searched.
  */
 export const OPENTUNE_WEB_ORIGIN = "https://music.youtube.com";
+export const OPENTUNE_WEB_APP_URL = "https://opentunex.vercel.app";
+export const OPENTUNE_RELEASES_URL = "https://github.com/Pant0x/OpenTune/releases/latest";
+
+export function getOpenTuneWebOrigin(): string {
+  if (
+    typeof window !== "undefined" &&
+    window.location &&
+    /^https?:$/i.test(window.location.protocol) &&
+    !window.location.hostname.endsWith(".localhost") &&
+    window.location.hostname !== "tauri.localhost"
+  ) {
+    return window.location.origin;
+  }
+  return OPENTUNE_WEB_APP_URL;
+}
 
 export interface OpenTuneProfileLink {
   id?: string;
@@ -110,11 +125,11 @@ export interface OpenTuneProfileLink {
 }
 
 export function buildOpenTuneTrackWebUrl(videoId: string, startSec?: number): string {
-  const base = `${OPENTUNE_WEB_ORIGIN}/watch?v=${encodeURIComponent(videoId)}`;
+  const params = new URLSearchParams({ v: videoId });
   if (startSec && startSec > 0) {
-    return `${base}&t=${Math.floor(startSec)}`;
+    params.set("t", String(Math.floor(startSec)));
   }
-  return base;
+  return `${getOpenTuneWebOrigin()}/?${params.toString()}`;
 }
 
 export function buildOpenTuneTrackDeepLink(videoId: string, startSec?: number): string {
@@ -125,7 +140,15 @@ export function buildOpenTuneTrackDeepLink(videoId: string, startSec?: number): 
   return base;
 }
 
-export function buildOpenTuneProfileLink(profile: OpenTuneProfileLink): string {
+export function buildOpenTuneAlbumDeepLink(albumId: string): string {
+  return `opentune://album?id=${encodeURIComponent(albumId)}`;
+}
+
+export function buildOpenTuneArtistDeepLink(artistId: string): string {
+  return `opentune://artist?id=${encodeURIComponent(artistId)}`;
+}
+
+function buildProfileParams(profile: OpenTuneProfileLink): URLSearchParams {
   const params = new URLSearchParams();
   const cleanHandle = profile.handle.replace(/^@+/, "").trim().toLowerCase();
   if (cleanHandle) params.set("handle", cleanHandle);
@@ -137,7 +160,17 @@ export function buildOpenTuneProfileLink(profile: OpenTuneProfileLink): string {
   if (profile.avatarUrl && /^https?:\/\//i.test(profile.avatarUrl) && profile.avatarUrl.length < 300) {
     params.set("avatar", profile.avatarUrl);
   }
-  return `opentune://profile?${params.toString()}`;
+  return params;
+}
+
+export function buildOpenTuneProfileDeepLink(profile: OpenTuneProfileLink): string {
+  return `opentune://profile?${buildProfileParams(profile).toString()}`;
+}
+
+export function buildOpenTuneProfileLink(profile: OpenTuneProfileLink): string {
+  const params = buildProfileParams(profile);
+  params.set("profile", "1");
+  return `${getOpenTuneWebOrigin()}/?${params.toString()}`;
 }
 
 export function parseOpenTuneProfileLink(input: string): OpenTuneProfileLink | null {
@@ -149,12 +182,31 @@ export function parseOpenTuneProfileLink(input: string): OpenTuneProfileLink | n
     return { handle: clean, username: clean };
   }
 
-  if (!/^opentune:\/\//i.test(trimmed)) return null;
+  let url: URL;
   try {
-    const url = new URL(trimmed.replace(/^opentune:\/\//i, "https://opentune.local/"));
-    const hostAndPath = `${url.hostname}${url.pathname}`.replace(/\/+$/, "").toLowerCase();
-    if (!hostAndPath.endsWith("/profile") && url.hostname.toLowerCase() !== "profile") {
-      return null;
+    if (/^opentune:\/\//i.test(trimmed)) {
+      url = new URL(trimmed.replace(/^opentune:\/\//i, "https://opentune.local/"));
+      const hostAndPath = `${url.hostname}${url.pathname}`.replace(/\/+$/, "").toLowerCase();
+      if (!hostAndPath.endsWith("/profile") && url.hostname.toLowerCase() !== "profile") {
+        return null;
+      }
+    } else {
+      const parsed = toUrl(trimmed);
+      if (!parsed) return null;
+      const host = parsed.hostname.toLowerCase();
+      const isOpenTuneWeb =
+        host === "opentunex.vercel.app" ||
+        host === "opentune.app" ||
+        host === "opentune.local" ||
+        (typeof window !== "undefined" && host === window.location.hostname.toLowerCase());
+      if (!isOpenTuneWeb) return null;
+      const path = parsed.pathname.replace(/\/+$/, "").toLowerCase();
+      const hasProfileHint =
+        path === "/profile" ||
+        parsed.searchParams.has("profile") ||
+        parsed.searchParams.has("handle");
+      if (!hasProfileHint) return null;
+      url = parsed;
     }
     const handle = (url.searchParams.get("handle") || url.searchParams.get("u") || "")
       .replace(/^@+/, "")
@@ -175,16 +227,16 @@ export function parseOpenTuneProfileLink(input: string): OpenTuneProfileLink | n
 }
 
 export function buildOpenTuneAlbumWebUrl(albumId: string): string {
-  return `${OPENTUNE_WEB_ORIGIN}/browse/${encodeURIComponent(albumId)}`;
+  return `${getOpenTuneWebOrigin()}/?album=${encodeURIComponent(albumId)}`;
 }
 
 export function buildOpenTuneArtistWebUrl(artistId: string): string {
-  return `${OPENTUNE_WEB_ORIGIN}/channel/${encodeURIComponent(artistId)}`;
+  return `${getOpenTuneWebOrigin()}/?artist=${encodeURIComponent(artistId)}`;
 }
 
 export function buildOpenTunePlaylistWebUrl(playlistId: string): string {
   const clean = playlistId.replace(/^VL/, "");
-  return `${OPENTUNE_WEB_ORIGIN}/playlist?list=${encodeURIComponent(clean)}`;
+  return `${getOpenTuneWebOrigin()}/?list=${encodeURIComponent(clean)}`;
 }
 
 /**
@@ -233,6 +285,8 @@ export function looksLikeOpenTuneLink(input: string): boolean {
   return (
     /^opentune:\/\//i.test(trimmed) ||
     /^@[a-z0-9_.-]{2,32}$/i.test(trimmed) ||
+    /(^|\/\/)opentunex\.vercel\.app\b/i.test(trimmed) ||
+    /(^|\/\/)opentune\.app\b/i.test(trimmed) ||
     /(^|\/\/)github\.com\/Pant0x\/OpenTune\b/i.test(trimmed)
   );
 }
@@ -250,8 +304,12 @@ export function parseOpenTuneLink(input: string): ResolvedLink | null {
       if (!url) return null;
       const host = url.hostname.toLowerCase();
       const isMusicYt = host === "music.youtube.com";
+      const isOpenTuneWeb =
+        host === "opentunex.vercel.app" ||
+        host === "opentune.app" ||
+        (typeof window !== "undefined" && host === window.location.hostname.toLowerCase());
       const isRepo = host === "github.com" && url.pathname.toLowerCase().startsWith("/pant0x/opentune");
-      if (!isMusicYt && !isRepo) {
+      if (!isMusicYt && !isOpenTuneWeb && !isRepo) {
         return null;
       }
     }

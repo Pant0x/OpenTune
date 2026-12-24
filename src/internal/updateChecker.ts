@@ -5,6 +5,10 @@ import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type DownloadEvent, type Update } from "@tauri-apps/plugin-updater";
 import { logInternalError } from "./logging";
 
+function isTauriEnvironment(): boolean {
+  return typeof window !== "undefined" && Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
+}
+
 const RELEASE_TAG_PREFIX = "v";
 const RELEASES_URL = "https://github.com/Pant0x/OpenTune/releases/tag";
 const RELEASES_API_URL = "https://api.github.com/repos/Pant0x/OpenTune/releases/latest";
@@ -32,6 +36,7 @@ export interface UpdateInstallProgress {
 }
 
 export async function getInstalledVersion(): Promise<string> {
+  if (!isTauriEnvironment()) return "web";
   return getVersion();
 }
 
@@ -147,6 +152,7 @@ async function checkViaGithubApi(): Promise<UpdateInfo | null> {
 }
 
 export async function checkForUpdates(): Promise<UpdateInfo | null> {
+  if (!isTauriEnvironment()) return null;
   // First attempt: Tauri native updater (if valid signed latest.json exists)
   try {
     const tauriUpdate = await check();

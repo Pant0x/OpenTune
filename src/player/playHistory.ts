@@ -134,6 +134,17 @@ function write(entries: PlayHistoryEntry[]): void {
  * timestamps and is load-bearing for skip-back and for filtering recommendations, so
  * reshaping it to carry times would put a display feature in the path of playback.
  */
+let lastCloudDirtyAt = 0;
+
+function notifyCloudHistoryDirty(): void {
+  if (typeof window === "undefined") return;
+  const now = Date.now();
+  // Throttle cloud sync pings so rapid skips don't spam Supabase.
+  if (now - lastCloudDirtyAt < 15_000) return;
+  lastCloudDirtyAt = now;
+  window.dispatchEvent(new CustomEvent("opentune:cloud-dirty", { detail: { kind: "library" } }));
+}
+
 export function recordPlay(track: Track): void {
   const entries = read();
   const now = Date.now();
@@ -145,6 +156,35 @@ export function recordPlay(track: Track): void {
     return true;
   });
   write([{ track, playedAt: now }, ...filtered]);
+  notifyCloudHistoryDirty();
+}
+
+/**
+ * Merges remote play history entries pulled from Supabase with local entries,
+ * keeping the most recent timestamp per track and sorting newest-first.
+ */
+export function mergeRemotePlayHistory(remoteRaw: unknown): boolean {
+  const remoteEntries = normalize(remoteRaw);
+  if (!remoteEntries || remoteEntries.length === 0) return false;
+  const localEntries = read();
+  const byKey = new Map<string, PlayHistoryEntry>();
+  for (const entry of [...localEntries, ...remoteEntries]) {
+    const key = getTrackFingerprint(entry.track) || entry.track.id;
+    const prev = byKey.get(key);
+    if (!prev || entry.playedAt > prev.playedAt) {
+      byKey.set(key, entry);
+    }
+  }
+  const merged = Array.from(byKey.values()).sort((a, b) => b.playedAt - a.playedAt);
+  const unchanged =
+    merged.length === localEntries.length &&
+    merged.every((item, idx) =>
+      localEntries[idx]?.track.id === item.track.id &&
+      localEntries[idx]?.playedAt === item.playedAt,
+    );
+  if (unchanged) return false;
+  write(merged);
+  return true;
 }
 
 export function clearPlayHistory(): void {

@@ -182,7 +182,10 @@ export function SearchOverlay({
     const rawTrimmed = query.trim();
     if (
       rawTrimmed.startsWith("opentune://")
+      || rawTrimmed.includes("opentunex.vercel.app")
       || rawTrimmed.includes("list=")
+      || rawTrimmed.includes("yt=")
+      || rawTrimmed.includes("data=")
       || rawTrimmed.includes("spotify.com/playlist/")
       || rawTrimmed.startsWith("spotify:playlist:")
     ) {

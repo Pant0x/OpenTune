@@ -7,7 +7,6 @@
 
 import type { Album, ArtistPage, Track } from "../datasource/types";
 import { tauriFetch } from "../datasource/youtube/tauriFetch";
-import { isTauriEnvironment } from "../lib/oauthService";
 
 const SOUNDCLOUD_HOME = "https://soundcloud.com";
 const SOUNDCLOUD_API = "https://api-v2.soundcloud.com";
@@ -54,10 +53,7 @@ interface SoundCloudTranscoding {
 }
 
 async function safeFetch(url: string, init?: RequestInit): Promise<Response> {
-  if (isTauriEnvironment()) {
-    return tauriFetch(url, init);
-  }
-  return fetch(url, init);
+  return tauriFetch(url, init);
 }
 
 function formatDurationSec(durationSec: number): string {

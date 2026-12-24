@@ -4,10 +4,15 @@ import { cn } from "@/lib/utils";
 import { invoke } from "@tauri-apps/api/core";
 import type { Album, Artist, Playlist, SearchResults, Track } from "../datasource/types";
 import {
+  buildOpenTuneAlbumDeepLink,
+  buildOpenTuneArtistDeepLink,
+  buildOpenTuneProfileDeepLink,
+  buildOpenTuneTrackDeepLink,
   looksLikeOpenTuneLink,
   looksLikeYouTubeLink,
   parseOpenTuneProfileLink,
 } from "../datasource/youtube/links";
+import { WebAppBanner } from "./components/WebAppBanner";
 import { useDisableContextMenu } from "./hooks/useDisableContextMenu";
 import { useZoom } from "./hooks/useZoom";
 import { ZoomHudOverlay } from "./components/ZoomMeter";
@@ -236,6 +241,7 @@ export default function App() {
   const [isWindowMaximizedOrFullscreen, setIsWindowMaximizedOrFullscreen] = useState(true);
   const [availableUpdate, setAvailableUpdate] = useState<UpdateInfo | null>(null);
   const [isToastDismissed, setIsToastDismissed] = useState(false);
+  const [webAppDeepLink, setWebAppDeepLink] = useState("opentune://home");
 
   // Background check for updates 4 seconds after app starts
   useEffect(() => {
@@ -950,6 +956,7 @@ export default function App() {
   const handleOpenLink = async (url: string): Promise<boolean> => {
     const sharedProfile = parseOpenTuneProfileLink(url);
     if (sharedProfile) {
+      setWebAppDeepLink(buildOpenTuneProfileDeepLink(sharedProfile));
       setViewedProfile(sharedProfile);
       setIsProfileModalOpen(true);
       return true;
@@ -959,12 +966,23 @@ export default function App() {
       const parsedShare = parsePlaylistShareLink(url);
       if (parsedShare) {
         if (parsedShare.type === "data") {
+          const rawData = (() => {
+            try {
+              return new URL(url).searchParams.get("data");
+            } catch {
+              return null;
+            }
+          })();
+          if (rawData) setWebAppDeepLink(`opentune://playlist?data=${rawData}`);
           const playlist = registerSharedPlaylist(parsedShare.data);
           handleNavigatePlaylist(playlist);
           return true;
         }
         if (parsedShare.type === "youtube") {
           const cleanId = parsedShare.playlistId.replace(/^VL/, "");
+          setWebAppDeepLink(
+            `opentune://playlist?yt=${encodeURIComponent(cleanId)}${parsedShare.name ? `&name=${encodeURIComponent(parsedShare.name)}` : ""}`,
+          );
           const saved = libraryController.getState().library?.playlists.find(
             (item) => item.id.replace(/^VL/, "") === cleanId,
           );
@@ -1018,17 +1036,20 @@ export default function App() {
 
     playerUIStore.setLyricsOpen(false);
     if (resolved.kind === "track") {
+      setWebAppDeepLink(buildOpenTuneTrackDeepLink(resolved.id));
       await playerController.playTrackById(resolved.id);
       return true;
     }
 
     if (resolved.kind === "artist") {
+      setWebAppDeepLink(buildOpenTuneArtistDeepLink(resolved.id));
       const page = await libraryController.getArtist(resolved.id);
       handleNavigateArtist(page.artist);
       return true;
     }
 
     if (resolved.kind === "album") {
+      setWebAppDeepLink(buildOpenTuneAlbumDeepLink(resolved.id));
       const stub: Album = { id: resolved.id, title: "Album", artist: "" };
       const tracks = await libraryController.getAlbumTracks(stub).catch(() => [] as Track[]);
       handleNavigateAlbum({
@@ -1040,8 +1061,10 @@ export default function App() {
       return true;
     }
 
+    const cleanListId = resolved.id.replace(/^VL/, "");
+    setWebAppDeepLink(`opentune://playlist?yt=${encodeURIComponent(cleanListId)}`);
     const saved = libraryController.getState().library?.playlists.find(
-      (item) => item.id.replace(/^VL/, "") === resolved.id.replace(/^VL/, ""),
+      (item) => item.id.replace(/^VL/, "") === cleanListId,
     );
     handleNavigatePlaylist(saved ?? {
       id: resolved.id,
@@ -1053,11 +1076,35 @@ export default function App() {
 
   useEffect(() => {
     if (!isTauriEnvironment()) {
-      const params = new URLSearchParams(window.location.search);
-      if (params.has("v") || params.has("album") || params.has("artist") || params.has("list")) {
-        void handleOpenLink(window.location.href);
-      }
-      return;
+      const checkWebUrl = () => {
+        const params = new URLSearchParams(window.location.search);
+        const path = window.location.pathname.replace(/\/+$/, "").toLowerCase();
+        const shouldOpen =
+          params.has("v") ||
+          params.has("id") ||
+          params.has("album") ||
+          params.has("artist") ||
+          params.has("list") ||
+          params.has("yt") ||
+          params.has("spotify") ||
+          params.has("data") ||
+          params.has("handle") ||
+          params.has("profile") ||
+          path === "/watch" ||
+          path === "/track" ||
+          path === "/album" ||
+          path === "/artist" ||
+          path === "/playlist" ||
+          path === "/profile" ||
+          path.startsWith("/browse/") ||
+          path.startsWith("/channel/");
+        if (shouldOpen) {
+          void handleOpenLink(window.location.href);
+        }
+      };
+      checkWebUrl();
+      window.addEventListener("popstate", checkWebUrl);
+      return () => window.removeEventListener("popstate", checkWebUrl);
     }
 
     // 1. Cold launch initial deep link (e.g. app opened by clicking opentune:// link)
@@ -1599,6 +1646,21 @@ export default function App() {
           : "rounded-[var(--window-radius)] border-none ring-0"
       }`}
     >
+      {!playerUIState.isLyricsFullscreen && !isHtml5Fullscreen && (
+        <WebAppBanner
+          deepLink={
+            currentView.view === "album" && currentView.album?.id
+              ? buildOpenTuneAlbumDeepLink(currentView.album.id)
+              : currentView.view === "artist" && currentView.artist?.id
+                ? buildOpenTuneArtistDeepLink(currentView.artist.id)
+                : currentView.view === "playlist" &&
+                    currentView.playlist?.id &&
+                    (currentView.playlist.id.startsWith("VL") || currentView.playlist.id.startsWith("PL"))
+                  ? `opentune://playlist?yt=${encodeURIComponent(currentView.playlist.id.replace(/^VL/, ""))}`
+                  : webAppDeepLink
+          }
+        />
+      )}
       {!playerUIState.isLyricsFullscreen && !isHtml5Fullscreen && (
         <TitleBar
           sidebarWidth={sidebarWidth}

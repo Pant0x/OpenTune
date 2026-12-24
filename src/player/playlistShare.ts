@@ -1,4 +1,5 @@
 import type { Playlist, Track } from "../datasource/types";
+import { getOpenTuneWebOrigin } from "../datasource/youtube/links";
 import {
   addTracksToLocalPlaylist,
   createLocalPlaylist,
@@ -74,7 +75,7 @@ export function generatePlaylistShareLink(playlist: Playlist, tracks?: Track[], 
 
   if (isPureYouTube) {
     const cleanYtId = playlist.id.replace(/^VL/, "");
-    return `opentune://playlist?yt=${encodeURIComponent(cleanYtId)}&name=${encodeURIComponent(playlist.title)}`;
+    return `${getOpenTuneWebOrigin()}/?yt=${encodeURIComponent(cleanYtId)}&name=${encodeURIComponent(playlist.title)}`;
   }
 
   // Otherwise, package the metadata into a high-efficiency URL-safe data payload
@@ -109,7 +110,7 @@ export function generatePlaylistShareLink(playlist: Playlist, tracks?: Track[], 
   };
 
   const encoded = utf8ToBase64(JSON.stringify(payload));
-  return `opentune://playlist?data=${encoded}`;
+  return `${getOpenTuneWebOrigin()}/?data=${encoded}`;
 }
 
 /**
@@ -131,8 +132,13 @@ export function parsePlaylistShareLink(rawInput: string): ParsedSharePayload | n
     return { type: "spotify", playlistId: spotifyMatch[1] };
   }
 
-  // 3. opentune:// links or URLs with query parameters
-  if (input.startsWith("opentune://") || input.includes("opentune.app/playlist")) {
+  // 3. opentune:// links or OpenTune Web URLs with query parameters
+  if (
+    input.startsWith("opentune://") ||
+    input.includes("opentunex.vercel.app") ||
+    input.includes("opentune.app/playlist") ||
+    (typeof window !== "undefined" && input.startsWith(window.location.origin))
+  ) {
     try {
       const urlPart = input.replace(/^opentune:\/\/[^?]*\?/, "").replace(/^https?:\/\/[^?#]*[?#]/, "");
       const params = new URLSearchParams(urlPart);

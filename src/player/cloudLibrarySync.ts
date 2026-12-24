@@ -17,6 +17,7 @@ import {
 } from "./localPlaylists";
 import { getAppSetting, setAppSetting } from "../internal/appSettings";
 import { getStoredProfile } from "../lib/authProfile";
+import { getPlayHistory, mergeRemotePlayHistory } from "./playHistory";
 
 export type CloudSyncState = {
   status: "idle" | "syncing" | "error" | "disabled" | "offline";
@@ -404,6 +405,25 @@ async function pushLibrary(userId: string): Promise<void> {
     liveKeys.add(`followed_artist::${item_key}`);
     rows.push({ owner_id: userId, kind: "followed_artist", item_key, payload: a, is_deleted: false, client_id: getDeviceId(), updated_at: now });
   }
+  // Compact snapshot of recent listening history (1 row per user) so Home recommendations
+  // and Jump back in stay identical across Desktop and Web without extra tables.
+  const recentHistory = getPlayHistory()
+    .slice(0, 80)
+    .map((entry) => ({
+      playedAt: entry.playedAt,
+      track: toTrackPayload(entry.track),
+    }));
+  if (recentHistory.length > 0) {
+    rows.push({
+      owner_id: userId,
+      kind: "play_history",
+      item_key: "recent_v1",
+      payload: { entries: recentHistory },
+      is_deleted: false,
+      client_id: getDeviceId(),
+      updated_at: now,
+    });
+  }
   if (rows.length > 0) {
     const { error } = await supabase.from("opentune_library_entries").upsert(rows, { onConflict: "owner_id,kind,item_key" });
     if (error) throw error;
@@ -666,6 +686,8 @@ async function pullRemote(userId: string, options?: { force?: boolean }): Promis
       setLocalAlbumSaved(payload as Album, true);
     } else if (row.kind === "followed_artist" && (payload.id || payload.name)) {
       setLocalArtistSubscribed(payload as Artist, true);
+    } else if (row.kind === "play_history" && Array.isArray(payload.entries)) {
+      mergeRemotePlayHistory(payload.entries);
     }
   }
 

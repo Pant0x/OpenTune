@@ -40,6 +40,8 @@ async function apiFetch(url: string, init?: RequestInit & { timeoutMs?: number }
       ...init,
       signal: init?.signal ?? controller.signal,
     });
+  } catch {
+    return await tauriFetch(url, init);
   } finally {
     globalThis.clearTimeout(timer);
   }

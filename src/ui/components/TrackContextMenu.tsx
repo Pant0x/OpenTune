@@ -31,7 +31,10 @@ import {
 } from "../../player/playerStore";
 import { TrackArtwork } from "./TrackArtwork";
 import { SpotifyScannableModal } from "./player/SpotifyScannableModal";
-import { buildSmartTrackShareUrl } from "../../datasource/youtube/links";
+import {
+  buildOpenTuneTrackWebUrl,
+  buildSmartTrackShareUrl,
+} from "../../datasource/youtube/links";
 import { isGuestRestricted, promptAccountSignIn } from "../../lib/guestMode";
 import { cn } from "@/lib/utils";
 import { Loader } from "@/components/motion/loader";
@@ -329,7 +332,7 @@ export function TrackContextMenuProvider({
       let label = "Share link";
       if (platform === "opentune") {
         if (selectedTrack.source === "youtube" && selectedTrack.id) {
-          shareUrl = `opentune://watch?v=${encodeURIComponent(selectedTrack.id)}`;
+          shareUrl = buildOpenTuneTrackWebUrl(selectedTrack.id);
         } else {
           shareUrl = buildSmartTrackShareUrl(selectedTrack);
         }

@@ -5,6 +5,39 @@
  * (e.g. Vercel deployment at opentunex.vercel.app), bypassing browser CORS restrictions.
  */
 
+const ALLOWED_HOST_SUFFIXES = [
+  "youtube.com",
+  "youtu.be",
+  "googlevideo.com",
+  "ytimg.com",
+  "googleusercontent.com",
+  "ggpht.com",
+  "soundcloud.com",
+  "sndcdn.com",
+  "spotify.com",
+  "scdn.co",
+  "deezer.com",
+  "dzcdn.net",
+  "apple.com",
+  "musicbrainz.org",
+  "lrclib.net",
+  "genius.com",
+  "last.fm",
+  "audioscrobbler.com",
+  "shazam.com",
+];
+
+function isAllowedTargetUrl(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+    const host = parsed.hostname.toLowerCase();
+    return ALLOWED_HOST_SUFFIXES.some((suffix) => host === suffix || host.endsWith(`.${suffix}`));
+  } catch {
+    return false;
+  }
+}
+
 export default async function handler(req, res) {
   // Set CORS headers so any origin or client can query
   res.setHeader("Access-Control-Allow-Origin", "*");
@@ -27,6 +60,9 @@ export default async function handler(req, res) {
     if (!url) {
       return res.status(400).json({ error: "Missing required 'url' property" });
     }
+    if (!isAllowedTargetUrl(url)) {
+      return res.status(403).json({ error: "Target host is not allowed" });
+    }
 
     const fetchHeaders = { ...headers };
     // Remove headers that Node fetch will manage
@@ -44,6 +80,7 @@ export default async function handler(req, res) {
       headers: fetchHeaders,
       body,
       redirect: "follow",
+      signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(15000) : undefined,
     });
 
     const arrayBuffer = await response.arrayBuffer();

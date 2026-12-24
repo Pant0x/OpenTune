@@ -24,7 +24,7 @@ const ytPlaylist: Playlist = {
 };
 
 const ytShareLink = generatePlaylistShareLink(ytPlaylist);
-check(ytShareLink.startsWith("opentune://playlist?yt=PL1234567890"), "yt playlist generates clean link");
+check(ytShareLink.includes("?yt=PL1234567890"), "yt playlist generates clean link");
 
 const parsedYt = parsePlaylistShareLink(ytShareLink);
 check(parsedYt !== null && parsedYt.type === "youtube", "parsed yt type is correct");
@@ -69,7 +69,7 @@ const customTracks: Track[] = [
 ];
 
 const customShareLink = generatePlaylistShareLink(customPlaylist, customTracks);
-check(customShareLink.startsWith("opentune://playlist?data="), "custom playlist generates data link");
+check(customShareLink.includes("?data="), "custom playlist generates data link");
 
 const parsedCustom = parsePlaylistShareLink(customShareLink);
 check(parsedCustom !== null && parsedCustom.type === "data", "custom data payload parsed");

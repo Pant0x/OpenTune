@@ -125,13 +125,15 @@ function writeInternalLog(level: LogLevel, context: string, extra?: Record<strin
   };
   const safePayload = sanitizeForLog(payload);
   const payloadText = safeStringify(safePayload);
-  void invoke("frontend_log", {
-    level,
-    context,
-    payload: payloadText,
-  }).catch(() => {
-    // Logging must never interrupt the application flow.
-  });
+  if (typeof window !== "undefined" && Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__)) {
+    void invoke("frontend_log", {
+      level,
+      context,
+      payload: payloadText,
+    }).catch(() => {
+      // Logging must never interrupt the application flow.
+    });
+  }
 
   if (level === "debug") {
     console.debug(`[internal][debug] ${context}`, payloadText, safePayload);

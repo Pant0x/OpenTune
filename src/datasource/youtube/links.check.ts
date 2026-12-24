@@ -150,7 +150,7 @@ check(!isVideoId(undefined), "absent is not an id");
 // OpenTune standalone share & deep links.
 const otWeb = buildOpenTuneTrackWebUrl("dQw4w9WgXcQ");
 const otDeep = buildOpenTuneTrackDeepLink("dQw4w9WgXcQ", 42);
-check(looksLikeYouTubeLink(otWeb), "recognizes OpenTune music share URL");
+check(looksLikeOpenTuneLink(otWeb), "recognizes OpenTune web share URL");
 check(looksLikeOpenTuneLink(otDeep), "recognizes OpenTune deep link");
 const otWebParsed = parseOpenTuneLink(otWeb);
 check(otWebParsed?.kind === "track" && otWebParsed.id === "dQw4w9WgXcQ", "parses OpenTune track share URL");
