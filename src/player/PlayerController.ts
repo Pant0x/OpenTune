@@ -12,7 +12,7 @@ import { hasPreloadDeck } from "./preloadDeck";
 import { getAudioEngineMode } from "../ui/settings/audioEngine";
 import { DiscordRpcService } from "./DiscordRPC";
 import { getDiscordArtistAvatar, getDiscordPresenceEnabled } from "../ui/settings/discord";
-import { resetTransientSpeedPitchReverbIfNeeded } from "../ui/settings/audioEffects";
+import { getAudioEffectsState, resetTransientSpeedPitchReverbIfNeeded } from "../ui/settings/audioEffects";
 import {
   buildOpenTuneAlbumWebUrl,
   buildOpenTuneArtistWebUrl,
@@ -2154,7 +2154,22 @@ const spotifyToYoutubeTrackCache = new Map<string, Track>();
         return;
       }
 
-      const requiresStreamData = this.audioEngine.usesRustAudio() || this.audioEngine.usesNativeAudio() || isDownloaded;
+      const isWeb =
+        typeof window !== "undefined" &&
+        !Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
+      const effectsState = getAudioEffectsState();
+      const wantsWebDsp =
+        isWeb &&
+        (Math.abs(effectsState.playbackRate - 1) > 0.01 ||
+          effectsState.isReverbEnabled ||
+          effectsState.isEqEnabled ||
+          Math.abs(effectsState.pitchSemitones) > 0.01);
+      const isSoundCloudTrack = track.source === "soundcloud" || /^sc[:_]/i.test(track.id);
+      const requiresStreamData =
+        this.audioEngine.usesRustAudio() ||
+        this.audioEngine.usesNativeAudio() ||
+        isDownloaded ||
+        (isWeb && isSoundCloudTrack);
       /*
        * A warmed track skips the whole resolve-and-download round trip, which is the entire
        * wait a listener feels when they press next. Claimed rather than read: it is one slot,
@@ -2177,6 +2192,17 @@ const spotifyToYoutubeTrackCache = new Map<string, Track>();
       const canFallBackToNative = !this.audioEngine.usesNativeAudio() && !isDownloaded;
 
       try {
+        let webDspStreamUrl: string | undefined;
+        if (wantsWebDsp && !requiresStreamData && !isSoundCloudTrack && this.dataSource.getStreamUrl) {
+          try {
+            webDspStreamUrl = await this.dataSource.getStreamUrl(track);
+          } catch (webDspErr) {
+            logInternalWarn("PlayerController web DSP stream resolve failed; falling back to YouTube iframe", {
+              trackId: track.id,
+              error: getErrorMessage(webDspErr),
+            });
+          }
+        }
         const audioData = requiresStreamData
           ? warmed ?? await this.dataSource.getStreamData?.(track)
           : undefined;
@@ -2198,7 +2224,7 @@ const spotifyToYoutubeTrackCache = new Map<string, Track>();
             track.id,
             audioData?.bytes,
             audioData?.mimeType,
-            audioData?.sourceUrl,
+            audioData?.sourceUrl ?? webDspStreamUrl,
             audioData?.rustSource,
             track.durationSec,
           );

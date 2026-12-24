@@ -32,7 +32,7 @@ function canUseWebAudioForUrl(sourceUrl?: string): boolean {
   }
 }
 
-function createStereoImpulseResponse(ctx: AudioContext, durationSec = 2.8, decay = 3.2): AudioBuffer {
+function createStereoImpulseResponse(ctx: AudioContext, durationSec = 3.0, decay = 2.8): AudioBuffer {
   const sampleRate = ctx.sampleRate || 48000;
   const length = Math.max(1, Math.round(sampleRate * durationSec));
   const buffer = ctx.createBuffer(2, length, sampleRate);
@@ -42,9 +42,9 @@ function createStereoImpulseResponse(ctx: AudioContext, durationSec = 2.8, decay
     for (let i = 0; i < length; i += 1) {
       const t = i / length;
       const white = Math.random() * 2 - 1;
-      // Soft high-frequency rolloff inside the tail for warm room acoustics
-      lp = lp * 0.45 + white * 0.55;
-      data[i] = lp * Math.pow(1 - t, decay) * 0.55;
+      // Soft high-frequency rolloff inside the tail for warm hall acoustics
+      lp = lp * 0.5 + white * 0.5;
+      data[i] = lp * Math.pow(1 - t, decay) * 0.62;
     }
   }
   return buffer;
@@ -143,8 +143,8 @@ export class WebAudioDspGraph {
     }
 
     if (this.dryGain && this.wetGain) {
-      const wet = effects.isReverbEnabled ? effects.reverbLevel * 0.55 : 0;
-      const dry = effects.isReverbEnabled ? Math.max(0.6, 1 - effects.reverbLevel * 0.25) : 1;
+      const wet = effects.isReverbEnabled ? effects.reverbLevel * 0.72 : 0;
+      const dry = effects.isReverbEnabled ? Math.max(0.55, 1 - effects.reverbLevel * 0.22) : 1;
       this.dryGain.gain.setTargetAtTime(dry, now, 0.025);
       this.wetGain.gain.setTargetAtTime(wet, now, 0.025);
     }

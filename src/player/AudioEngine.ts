@@ -15,6 +15,54 @@ import * as rustAudio from "./rustAudio";
 import { SoundCloudService } from "../services/SoundCloudService";
 import { WebAudioDspGraph } from "./webAudioDsp";
 
+const YT_IFRAME_RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2] as const;
+
+function snapToYouTubeRate(rate: number): number {
+  let best: number = 1;
+  let minDiff = Infinity;
+  for (const r of YT_IFRAME_RATES) {
+    const diff = Math.abs(r - rate);
+    if (diff < minDiff) {
+      minDiff = diff;
+      best = r;
+    }
+  }
+  return best;
+}
+
+function isTauriRuntime(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__)
+  );
+}
+
+function wrapWebAudioProxyUrl(sourceUrl?: string): string | undefined {
+  if (!sourceUrl || isTauriRuntime()) return sourceUrl;
+  if (
+    sourceUrl.startsWith("/") ||
+    sourceUrl.startsWith("blob:") ||
+    sourceUrl.startsWith("data:")
+  ) {
+    return sourceUrl;
+  }
+  try {
+    const parsed = new URL(sourceUrl, window.location.href);
+    if (parsed.origin === window.location.origin) return sourceUrl;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host.endsWith("googlevideo.com") ||
+      host.endsWith("sndcdn.com") ||
+      host.endsWith("soundcloud.com")
+    ) {
+      return `/api/stream?url=${encodeURIComponent(sourceUrl)}`;
+    }
+  } catch {
+    return sourceUrl;
+  }
+  return sourceUrl;
+}
+
 type YouTubePlayerEvent = {
   data: number;
 };
@@ -384,8 +432,34 @@ export class AudioEngine {
        * still sounding when the setting changed finally lets go of its subframe.
        */
       this.releaseIframePlayer();
-      await this.loadNativeAudio(videoId, audioData, mimeType, sourceUrl);
+      await this.loadNativeAudio(videoId, audioData, mimeType, wrapWebAudioProxyUrl(sourceUrl));
       return;
+    }
+
+    // On Web, play direct/proxied audio streams (SoundCloud or YouTube DSP streams) through
+    // HTMLAudioElement + WebAudioDspGraph so Slowed + Pitch, Reverb, and 10-band EQ work
+    // identically to Desktop.
+    if (!isTauriRuntime()) {
+      if (audioData || sourceUrl) {
+        this.releaseIframePlayer();
+        await this.loadNativeAudio(videoId, audioData, mimeType, wrapWebAudioProxyUrl(sourceUrl));
+        return;
+      }
+      if (/^sc[:_]/i.test(videoId)) {
+        const resolved = await SoundCloudService.resolveStream(videoId);
+        this.releaseIframePlayer();
+        if (resolved.kind === "url") {
+          await this.loadNativeAudio(
+            videoId,
+            undefined,
+            resolved.mimeType,
+            wrapWebAudioProxyUrl(resolved.url),
+          );
+        } else {
+          await this.loadNativeAudio(videoId, resolved.bytes, resolved.mimeType, undefined);
+        }
+        return;
+      }
     }
 
     await this.loadIframeTrack(videoId);
@@ -1122,6 +1196,9 @@ export class AudioEngine {
     }));
     const audio = new Audio();
     audio.preload = "auto";
+    if (objectUrl && !objectUrl.startsWith("blob:") && !objectUrl.startsWith("data:")) {
+      audio.crossOrigin = "anonymous";
+    }
     audio.src = objectUrl;
     audio.addEventListener("ended", () => this.emitEnded());
     audio.addEventListener("error", () => {
@@ -1211,7 +1288,7 @@ export class AudioEngine {
       void this.syncRustEffects(effects);
     }
     this.applyNativeAudioSettings();
-    this.player?.setPlaybackRate?.(effects.playbackRate);
+    this.player?.setPlaybackRate?.(snapToYouTubeRate(effects.playbackRate));
   }
 
   /** Applies explicit playback speed (0.5x..2.0x). */
