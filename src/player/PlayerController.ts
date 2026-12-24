@@ -615,6 +615,11 @@ export class PlayerController {
         /\b(official\s+)?(music\s+)?video\b|\bvideo\s+clip\b/i.test(knownTrack?.title || "");
       const isLiveOrFilm =
         /\blive\s+(at|from|performance|session)\b|\bshort\s+film\b|\bcover\b|\bconcert\b/i.test(knownTrack?.title || "");
+      const isLikelyPodcastOrLongVideo =
+        (typeof knownTrack?.durationSec === "number" && knownTrack.durationSec > 480) ||
+        /\b(podcast|episode|ep\.?\s*\d+|interview|reaction|review|documentary|explained|vlog|gameplay|tutorial|lecture|stream|vod)\b/i.test(
+          `${knownTrack?.title || ""} ${knownTrack?.artist || ""}`,
+        );
       const mayBeHiddenVideo = Boolean(
         knownTrack &&
         knownTrack.source === "youtube" &&
@@ -626,6 +631,7 @@ export class PlayerController {
         knownTrack.source === "youtube" &&
         /^[A-Za-z0-9_-]{11}$/.test(knownTrack.id) &&
         !isLiveOrFilm &&
+        !isLikelyPodcastOrLongVideo &&
         (knownTrack.isVideo === true ||
           isVideoThumbnailUrl(knownTrack.artworkUrl) ||
           looksLikeVideoTitle ||
