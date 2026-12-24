@@ -431,7 +431,7 @@ export function localPlaylistToPlaylist(playlist: LocalPlaylist): Playlist {
   return {
     id: playlist.id,
     title: playlist.name,
-    owner: playlist.paths.length > 0 ? "Local files" : "Custom playlist",
+    owner: playlist.paths.length > 0 ? "Local files" : "Playlist",
     kind: "local",
     isEditable: true,
     localPaths: playlist.paths,
@@ -454,14 +454,39 @@ export function setLocalPlaylistArtwork(playlistId: string, artworkPath: string 
   writeLocalPlaylists(next, playlistId);
 }
 
-/** Sets privacy (public vs private) for a local playlist. */
-export function setLocalPlaylistPrivacy(playlistId: string, privacy: "public" | "private"): void {
+/**
+ * Why a playlist cannot be published to Tuners Playlists, or null when it can.
+ * Local-files playlists (and any playlist containing a local/non-shareable song) stay private.
+ */
+export function getLocalPlaylistPublishBlockReason(
+  playlistOrId: string | Playlist,
+  loadedTracks?: Track[],
+): string | null {
+  const playlistId = typeof playlistOrId === "string" ? playlistOrId : playlistOrId.id;
+  const record = getLocalPlaylist(playlistId);
+  if (!record) return "Only playlists in your library can be published.";
+  if (record.origin === "saved") return "Saved community playlists can't be re-published.";
+  if (record.paths.length > 0) return "Playlists containing local files can't be made public.";
+  const tracks = loadedTracks ?? readLocalPlaylistTracks()[playlistId] ?? [];
+  if (tracks.length === 0) return "Add songs before making this playlist public.";
+  if (tracks.some((track) => !isShareableTrack(track))) {
+    return "Playlists containing local songs can't be made public.";
+  }
+  return null;
+}
+
+/** Sets privacy (public vs private) for a local playlist. Returns false when publishing is blocked. */
+export function setLocalPlaylistPrivacy(playlistId: string, privacy: "public" | "private"): boolean {
+  if (privacy === "public" && getLocalPlaylistPublishBlockReason(playlistId)) {
+    return false;
+  }
   const playlists = readLocalPlaylists();
   const next = playlists.map((playlist) =>
     playlist.id === playlistId
       ? { ...playlist, privacy, updatedAt: Date.now(), publishedAt: privacy === "public" ? (playlist.publishedAt ?? new Date().toISOString()) : undefined }
       : playlist);
   writeLocalPlaylists(next, playlistId);
+  return true;
 }
 
 /**
@@ -588,13 +613,26 @@ export function addTracksToLocalPlaylist(
 ): number {
   const playlistTracks = readLocalPlaylistTracks();
   const existing = playlistTracks[playlist.id] ?? [];
-  const existingSet = new Set(existing.map((item) => (item.localPath ? item.localPath : item.id)));
+  // Match against both the row id and the track identity, so re-adding a song stays a no-op.
+  const existingIdentities = new Set(
+    existing.flatMap((item) =>
+      [item.playlistItemId, item.localPath ?? item.id].filter((v): v is string => Boolean(v)),
+    ),
+  );
 
+  // A song can legitimately appear twice in one playlist (Spotify allows it and imports
+  // contain them): keep every copy, but give each row a unique item id so remove/reorder
+  // still target a single row.
+  const batchStamp = Date.now().toString(36);
   const newTracks = tracks
-    .filter((track) => !existingSet.has(track.localPath ? track.localPath : track.id))
-    .map((track) => ({
+    .filter((track) =>
+      !existingIdentities.has(
+        track.playlistItemId ?? (track.localPath ? track.localPath : track.id),
+      ),
+    )
+    .map((track, index) => ({
       ...track,
-      playlistItemId: getLocalPlaylistTrackItemId(playlist.id, track),
+      playlistItemId: `${getLocalPlaylistTrackItemId(playlist.id, track)}#${batchStamp}${index}`,
     }));
 
   if (newTracks.length === 0) return 0;
@@ -610,8 +648,9 @@ export function removeLocalTrackFromPlaylist(track: Track, playlist: Playlist): 
   const playlistTracks = readLocalPlaylistTracks();
   const tracks = playlistTracks[playlist.id] ?? [];
   const nextTracks = tracks.filter((item) => {
+    if (track.playlistItemId) return item.playlistItemId !== track.playlistItemId;
     if (track.localPath) return item.localPath !== track.localPath;
-    return item.playlistItemId !== track.playlistItemId && item.id !== track.id;
+    return item.id !== track.id;
   });
 
   if (nextTracks.length === tracks.length) return;
@@ -729,17 +768,10 @@ export async function getLocalPlaylistTrackPage(playlist: Playlist): Promise<Tra
 }
 
 export function isShareableTrack(track: Track | null | undefined): boolean {
-  if (!track) return false;
+  if (!track?.id) return false;
   if (track.source === "local") return false;
-  if (track.id?.startsWith("local:") || track.id?.startsWith("local-")) return false;
-  if (
-    track.localPath &&
-    track.source !== "youtube" &&
-    track.source !== "soundcloud" &&
-    track.source !== "spotify"
-  ) {
-    return false;
-  }
+  if (track.id.startsWith("local:") || track.id.startsWith("local-")) return false;
+  if (track.localPath && !/^https?:/i.test(track.localPath)) return false;
   return true;
 }
 
@@ -748,14 +780,64 @@ export function isLocalFilesOnlyPlaylist(
   loadedTracks?: Track[],
 ): boolean {
   if (!playlist) return true;
+  const tracks = loadedTracks && loadedTracks.length > 0
+    ? loadedTracks
+    : (playlist.id.startsWith(LOCAL_PLAYLIST_PREFIX) ? (readLocalPlaylistTracks()[playlist.id] ?? []) : []);
+  if (tracks.length > 0) {
+    return !tracks.some((track) => isShareableTrack(track));
+  }
   if (playlist.id.startsWith(LOCAL_PLAYLIST_PREFIX)) {
     const record = readLocalPlaylists().find((entry) => entry.id === playlist.id);
-    if (record && record.paths.length > 0) {
-      return true;
+    if (record && record.paths.length > 0) return true;
+  }
+  return Boolean(playlist.localPaths && playlist.localPaths.length > 0);
+}
+
+/**
+ * Repairs a stored local-playlist row whose playable identity was wrong (e.g. an old
+ * Spotify import matched to the wrong YouTube video while keeping the right title/artist).
+ */
+export function repairLocalPlaylistTrackIdentity(params: {
+  wrongId: string;
+  wrongTitle?: string;
+  wrongArtist?: string;
+  repaired: Track;
+}): number {
+  const { wrongId, wrongTitle, repaired } = params;
+  const normalize = (value: string | undefined) =>
+    (value ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const targetTitle = normalize(wrongTitle);
+  const trackMap = readLocalPlaylistTracks();
+  let repairedCount = 0;
+  const dirtyIds = new Set<string>();
+  const nextMap: Record<string, Track[]> = { ...trackMap };
+
+  for (const [playlistId, tracks] of Object.entries(trackMap)) {
+    let playlistChanged = false;
+    const nextTracks = tracks.map((track) => {
+      if (track.id !== wrongId) return track;
+      if (targetTitle && normalize(track.title) !== targetTitle) return track;
+      if (!isShareableTrack(repaired)) return track;
+      playlistChanged = true;
+      repairedCount += 1;
+      return {
+        ...track,
+        id: repaired.id,
+        source: repaired.source,
+        originalId: undefined,
+        durationSec: repaired.durationSec ?? track.durationSec,
+        artworkUrl: track.artworkUrl || repaired.artworkUrl,
+      };
+    });
+    if (playlistChanged) {
+      nextMap[playlistId] = nextTracks;
+      dirtyIds.add(playlistId);
     }
   }
-  if (loadedTracks && loadedTracks.length > 0) {
-    return loadedTracks.every((track) => !isShareableTrack(track));
+
+  if (repairedCount > 0) {
+    writeLocalPlaylistTracks(nextMap);
+    dirtyIds.forEach((playlistId) => emitCloudDirty({ kind: "playlist", playlistId }));
   }
-  return false;
+  return repairedCount;
 }

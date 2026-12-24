@@ -1,4 +1,4 @@
-import type { Album, LibrarySnapshot, Track } from "../datasource/types";
+﻿import type { Album, LibrarySnapshot, Track } from "../datasource/types";
 import { getVideoArtworkFallback } from "../datasource/youtube/artwork";
 
 const BLOCKED_ARTISTS_KEY = "amber_blocked_artists";
@@ -23,11 +23,8 @@ export function isValidRecommendedArtistName(artist: string | undefined): boolea
   const clean = (artist ?? "").trim();
   if (!clean) return false;
   if (/^(unknown artist|various artists|topic|auto-generated|soundcloud)$/i.test(clean)) return false;
-  if (/\b(topic|auto[- ]?generated|vevo|official channel|records? label|bootleg|leak|fan made|fanmade|lyrics?|nightcore|slowed|reverb|8d audio|full album|random|unknown uploader)\b/i.test(clean)) return false;
-  if (/\b(official|vevo|records|channel|tv|network|radio)\b/i.test(clean) && !/^[A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,3}$/.test(clean)) return false;
-  // avoid junk channel/uploader names
   if (/\s-\s*topic$/i.test(clean)) return false;
-  if (/\.(com|net|org|ru|tv|gg)|♪|♫/i.test(clean)) return false;
+  if (/\.(com|net|org|ru|tv|gg)|ΓÖ¬|ΓÖ½/i.test(clean)) return false;
   return true;
 }
 
@@ -52,15 +49,58 @@ export function trackIdentityKey(track: { title?: string; artist?: string }): st
   return `${normalizeTextKey(track.title)}::${normalizeTextKey(cleanArtistName(extractPrimaryArtist(track.artist ?? "")))}`;
 }
 
+const JUNK_TRACK_TITLE_PATTERN = new RegExp(
+  [
+    "top hits",
+    "playlist",
+    "compilation",
+    "full album",
+    "\\d+\\s*hours?",
+    "best .* songs",
+    "trending songs",
+    "new single",
+    "free download",
+    "type beat",
+    "karaoke",
+    "instrumental cover",
+    "horoscope",
+    "tarot",
+    "zodiac",
+    "meditation",
+    "sleep sounds?",
+    "leak",
+    "unreleased",
+    "snippet",
+    "white noise",
+    "rain sounds?",
+    "binaural",
+    "asmr",
+    "8d audio",
+    "nightcore",
+    "sped up",
+    "speed up",
+    "slowed",
+    "reverb",
+    "reaction",
+    "interview",
+    "podcast",
+    "tutorial",
+    "ringtone",
+    "prank",
+  ].join("|"),
+  "i",
+);
+
+const JUNK_COLLECTION_TITLE_PATTERN =
+  /\b(top\s*\d+|top hits|compilation|playlist|nonstop|jukebox|mashup|best of|greatest hits|hindi romantic|romantic songs|love songs|party songs|study music|sleep music|meditation|lofi mix|hits|horoscope|tarot|zodiac)\b/i;
+
 /**
  * Clean music-only track filter (no videos, podcasts, compilations or long mixes).
  */
 export function isCleanMusicTrack(track: Track | null | undefined): boolean {
   if (!track?.id || !track.title) return false;
   if (typeof track.durationSec === "number" && track.durationSec > 540) return false;
-  if (/\b(top hits|playlist|compilation|full album|\d+\s*hours?|best .* songs|trending songs|new single|free download|type beat|karaoke|instrumental cover)\b/i.test(track.title)) {
-    return false;
-  }
+  if (JUNK_TRACK_TITLE_PATTERN.test(track.title)) return false;
   if (/\*\*/.test(track.title)) return false;
   return true;
 }
@@ -125,6 +165,8 @@ export function isEligibleForYouAlbum(
   blockedArtists?: ReadonlySet<string>,
 ): album is Album {
   if (!album?.id || !album.title?.trim()) return false;
+  if (JUNK_COLLECTION_TITLE_PATTERN.test(album.title)) return false;
+  if (/^(various artists|various)$/i.test((album.artist ?? "").trim())) return false;
   if (!isValidRecommendedArtistName(album.artist)) return false;
   if (!album.artworkUrl?.trim()) return false;
   if (isBlockedArtist(album.artist, blockedArtists)) return false;

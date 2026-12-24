@@ -27,7 +27,10 @@ export function getCustomPlaylistArtwork(playlistId: string): string | null {
   if (playlistId.startsWith("local-playlist:")) {
     const local = readLocalPlaylists().find((p) => p.id === playlistId);
     if (local?.artworkPath) {
-      return `${LOCAL_IMAGE_PREFIX}${local.artworkPath}`;
+      // Remote or inline covers are stored as-is; only real files go through the local prefix.
+      return /^(https?:|data:)/i.test(local.artworkPath)
+        ? local.artworkPath
+        : `${LOCAL_IMAGE_PREFIX}${local.artworkPath}`;
     }
   }
 

@@ -98,7 +98,7 @@ export function ArtworkLightboxModal({
         className={cn(
           "relative z-10 flex items-center justify-center overflow-hidden rounded-2xl",
           "size-[min(76vh,76vw,540px)] sm:size-[480px] md:size-[540px]",
-          "shadow-[0_25px_80px_rgba(0,0,0,0.95)] ring-1 ring-white/20 bg-zinc-950 cursor-default",
+          "shadow-[0_25px_80px_rgba(0,0,0,0.95)] bg-zinc-950 cursor-default",
         )}
       >
         {/*

@@ -274,10 +274,10 @@ export function Sidebar({
                   src={profileAvatar}
                   alt={profileName}
                   onError={() => setAvatarFailed(true)}
-                  className="size-10 rounded-xl object-cover ring-1 ring-white/15"
+                  className="size-10 rounded-xl object-cover"
                 />
               ) : (
-                <span className="grid size-10 place-items-center rounded-xl bg-white/[0.1] text-sm font-bold text-foreground ring-1 ring-white/10">
+                <span className="grid size-10 place-items-center rounded-xl bg-white/[0.1] text-sm font-bold text-foreground">
                   {profileInitial}
                 </span>
               )}

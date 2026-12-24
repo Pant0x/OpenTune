@@ -114,6 +114,12 @@ export interface Playlist {
   id: string;
   title: string;
   owner: string;
+  /** Public profile bits for community ("Tuners") playlists. */
+  ownerAvatarUrl?: string;
+  ownerUsername?: string;
+  playCount?: number;
+  saveCount?: number;
+  sourceUrl?: string;
   authorId?: string;
   description?: string;
   artworkUrl?: string;

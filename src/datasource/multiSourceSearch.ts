@@ -191,7 +191,7 @@ function scoreSoundCloudHit(query: string, hit: SoundCloudSearchHit, rankIndex: 
       const n = normalizeText(sig);
       return Boolean(n && (n === uploaderNorm || n.includes(uploaderNorm) || uploaderNorm.includes(n)));
     });
-  const boost = uploaderVerified ? 1.15 : 1;
+  const boost = uploaderVerified ? 1.04 : 1;
   return base * boost + 0.01 * Math.log10((hit.plays || 0) + 1);
 }
 
@@ -236,7 +236,7 @@ export function mergeMultiSourceSearch(params: {
     .filter((hit) => hasAtLeastOneQueryToken(query, hit.track))
     .map((hit, idx) => ({
       hit,
-      score: scoreSoundCloudHit(query, hit, idx) + 0.15,
+      score: scoreSoundCloudHit(query, hit, idx) * 0.9,
     }))
     .sort((a, b) => b.score - a.score);
 
@@ -256,29 +256,20 @@ export function mergeMultiSourceSearch(params: {
     }
   }
 
-  // Merge YT official releases -> SoundCloud -> YT video uploads in priority order
+  // Priority order: official YouTube Music songs, then YouTube uploads, then SoundCloud
+  // as a last resort. SoundCloud can no longer outrank a YouTube result for the same search
+  // or a Spotify playlist import match.
   scoredYt.sort((a, b) => {
     if (Boolean(a.track.isVideo) !== Boolean(b.track.isVideo)) {
       return a.track.isVideo ? 1 : -1;
     }
     return b.score - a.score;
   });
-  const mergedTracks: Track[] = [];
-  let yi = 0;
-  let si = 0;
-  while (yi < scoredYt.length || si < uniqueSc.length) {
-    if (yi < scoredYt.length && !scoredYt[yi].track.isVideo) {
-      if (si >= uniqueSc.length || scoredYt[yi].score >= uniqueSc[si].score) {
-        mergedTracks.push(scoredYt[yi++].track);
-      } else {
-        mergedTracks.push(uniqueSc[si++].track);
-      }
-    } else if (si < uniqueSc.length && (yi >= scoredYt.length || uniqueSc[si].score >= scoredYt[yi].score)) {
-      mergedTracks.push(uniqueSc[si++].track);
-    } else {
-      mergedTracks.push(scoredYt[yi++].track);
-    }
-  }
+  uniqueSc.sort((a, b) => b.score - a.score);
+  const mergedTracks: Track[] = [
+    ...scoredYt.map((entry) => entry.track),
+    ...uniqueSc.map((entry) => entry.track),
+  ];
 
   // 2. Match & enrich with Spotify Catalog (tag matching YT/SC tracks with spotifyId + surface unique Spotify tracks)
   if (spotifyCatalog && spotifyCatalog.tracks.length > 0) {

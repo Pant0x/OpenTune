@@ -130,7 +130,7 @@ const ONBOARDING_COMPLETE_SETTING_KEY = "onboardingComplete";
 const MOUSE_BACK_BUTTON = 3;
 const MOUSE_FORWARD_BUTTON = 4;
 /** How often the session is written purely to keep the restored playback position fresh. */
-const SESSION_HEARTBEAT_MS = 2500;
+const SESSION_HEARTBEAT_MS = 5000;
 const SLEEP_RECOVERY_TIMER_INTERVAL_MS = 15000;
 const SLEEP_RECOVERY_TIMER_DRIFT_MS = 60000;
 
@@ -1678,11 +1678,13 @@ export default function App() {
                   }}
                 />
               ) : playerUIState.isQueueOpen ? (
-                <QueuePanel
-                  queueOnly={playerUIState.isLyricsFullscreen}
-                  onClose={() => playerUIStore.setQueueOpen(false)}
-                  onOpenHistory={handleOpenHistory}
-                />
+                <ErrorBoundary label="Queue">
+                  <QueuePanel
+                    queueOnly={playerUIState.isLyricsFullscreen}
+                    onClose={() => playerUIStore.setQueueOpen(false)}
+                    onOpenHistory={handleOpenHistory}
+                  />
+                </ErrorBoundary>
               ) : undefined
             ) : undefined
           }
@@ -1707,6 +1709,10 @@ export default function App() {
             <NowPlayingFullscreenView
               onClose={() => {
                 playerUIStore.setNowPlayingFullscreen(false);
+              }}
+              onOpenHistory={() => {
+                playerUIStore.setNowPlayingFullscreen(false);
+                handleOpenHistory();
               }}
             />
           ) : playerUIState.isLyricsOpen ? (
@@ -1793,6 +1799,7 @@ export default function App() {
                 playerController={playerController}
                 libraryController={libraryController}
                 onOpenPlaylist={handleNavigatePlaylist}
+                onOpenProfile={handleOpenProfile}
               />
             )}
             {currentView.view === "related" && currentView.relatedTrack && (

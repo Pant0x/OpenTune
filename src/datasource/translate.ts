@@ -68,7 +68,14 @@ export function parseTranslateResponse(body: unknown): string | null {
 
   let text = "";
   for (const segment of segments) {
-    if (Array.isArray(segment) && typeof segment[0] === "string") text += segment[0];
+    if (!Array.isArray(segment) || typeof segment[0] !== "string") continue;
+    text += segment[0];
+    // The endpoint splits on sentence boundaries, not on the newlines we sent, so the
+    // line breaks are recovered from the matching original segment. Without this a
+    // multi-line chunk collapsed into one line and could never be aligned back.
+    const original = typeof segment[1] === "string" ? segment[1] : "";
+    const trailingBreaks = original.match(/\n+$/)?.[0];
+    if (trailingBreaks) text += trailingBreaks;
   }
   return text.length > 0 ? text : null;
 }
@@ -135,6 +142,9 @@ export async function translateLines(
 
   const translated: string[] = [];
   let anyAligned = false;
+  // Per-line recovery is a request per line, so it is bounded across the whole run.
+  let fallbackRequests = 0;
+  const MAX_FALLBACK_REQUESTS = 12;
 
   for (const chunk of chunks) {
     try {
@@ -144,8 +154,24 @@ export async function translateLines(
         translated.push(...aligned);
         anyAligned = true;
       } else {
-        // Blank rather than misaligned: this chunk shows its original lines untranslated.
-        translated.push(...chunk.map(() => ""));
+        // The batch lost its line structure. Rather than dropping the whole chunk, retry a
+        // few lines individually; the rest stay untranslated (blank = show the original).
+        const recovered: string[] = [];
+        for (const line of chunk) {
+          if (fallbackRequests >= MAX_FALLBACK_REQUESTS || recovered.length >= chunk.length) {
+            recovered.push("");
+            continue;
+          }
+          fallbackRequests += 1;
+          try {
+            const single = await requestTranslation(line, targetLang);
+            recovered.push(single?.trim() ?? "");
+          } catch {
+            recovered.push("");
+          }
+        }
+        translated.push(...recovered);
+        if (recovered.some(Boolean)) anyAligned = true;
       }
     } catch (error) {
       logInternalWarn("translateLines chunk failed", {

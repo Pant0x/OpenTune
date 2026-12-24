@@ -416,20 +416,29 @@ class SpotifyServiceManager {
 
     const promise = (async () => {
       try {
-        const artists = await this.searchArtists(cleanName, 1);
-        const url = artists[0]?.artworkUrl || null;
+        const normalizeName = (s: string) =>
+          s.toLowerCase().replace(/[^a-z0-9\u0600-\u06ff]+/g, " ").trim();
+        const targetNorm = normalizeName(cleanName);
+        const artists = await this.searchArtists(cleanName, 5);
+        const exactMatch = artists.find((a) => normalizeName(a.name) === targetNorm && Boolean(a.artworkUrl));
+        const url = exactMatch?.artworkUrl || null;
         if (url) {
           setPersistentAvatar(key, url);
           return url;
         }
-        // Fast public Deezer artist fallback
+        // Fast public Deezer artist fallback (strict exact name match only!)
         try {
           const res = await tauriFetch(
-            `https://api.deezer.com/search/artist?q=${encodeURIComponent(cleanName)}&limit=1`,
+            `https://api.deezer.com/search/artist?q=${encodeURIComponent(cleanName)}&limit=5`,
           );
           if (res.ok) {
-            const json = (await res.json()) as { data?: Array<{ picture_medium?: string; picture_big?: string }> };
-            const dzUrl = json.data?.[0]?.picture_big || json.data?.[0]?.picture_medium || null;
+            const json = (await res.json()) as {
+              data?: Array<{ name?: string; picture_medium?: string; picture_big?: string }>;
+            };
+            const dzMatch = (json.data ?? []).find(
+              (item) => normalizeName(item.name ?? "") === targetNorm && Boolean(item.picture_big || item.picture_medium),
+            );
+            const dzUrl = dzMatch?.picture_big || dzMatch?.picture_medium || null;
             if (dzUrl) {
               setPersistentAvatar(key, dzUrl);
               return dzUrl;
@@ -1454,7 +1463,32 @@ class SpotifyServiceManager {
 
       if (!items.length) return null;
 
-      const trackData = items[0]?.item?.data || items[0]?.data;
+      // Search results are not guaranteed to put the requested song first. Picking items[0]
+      // blindly attributed another artist's credits to the track that was open, so the best
+      // title+artist match wins and only then falls back to the first result.
+      const requestedTitle = cleanTitle.toLowerCase();
+      const requestedArtist = cleanArtist.toLowerCase();
+      const candidates = items
+        .map((item) => item?.item?.data || item?.data)
+        .filter(Boolean);
+      const matchesRequest = (candidate: any): boolean => {
+        const candidateTitle = String(candidate?.name ?? "").toLowerCase();
+        const candidateArtists = (
+          candidate?.artists?.items ?? candidate?.artists ?? []
+        )
+          .map((a: any) => String(a?.profile?.name ?? a?.name ?? "").toLowerCase())
+          .filter(Boolean);
+        const titleOk =
+          Boolean(candidateTitle) &&
+          (candidateTitle.includes(requestedTitle) || requestedTitle.includes(candidateTitle));
+        const artistOk =
+          candidateArtists.length === 0 ||
+          candidateArtists.some(
+            (a: string) => a.includes(requestedArtist) || requestedArtist.includes(a),
+          );
+        return titleOk && artistOk;
+      };
+      const trackData = candidates.find(matchesRequest) ?? candidates[0];
       if (!trackData) return null;
 
       const spotifyTrackName = trackData.name || cleanTitle;
@@ -1655,7 +1689,7 @@ export interface SpotifyTrackCredits {
 
 export const SpotifyService = new SpotifyServiceManager();
 
-const AVATAR_CACHE_STORAGE_KEY = "opentune:artist-avatars-v1";
+const AVATAR_CACHE_STORAGE_KEY = "opentune:artist-avatars-v2";
 const spotifyAvatarMemory = new Map<string, string>();
 
 function hydrateAvatarMemory(): void {

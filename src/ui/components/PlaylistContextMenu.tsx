@@ -23,6 +23,7 @@ import {
   type PlaylistContextMenuValue,
 } from "./playlistContextMenuContext";
 import { generatePlaylistShareLink } from "../../player/playlistShare";
+import { useAuthProfile } from "../../lib/authProfile";
 import { SpotifyService } from "../../services/SpotifyService";
 import { getCustomPlaylistArtwork, setCustomPlaylistArtwork } from "../../player/playlistArtwork";
 import { PlaylistArtworkModal } from "./PlaylistArtworkModal";
@@ -40,6 +41,7 @@ export function PlaylistContextMenuProvider({
 }) {
   const menuRef = useRef<HTMLDivElement>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const { profile: cloudProfile } = useAuthProfile();
   const [playlist, setPlaylist] = useState<Playlist | null>(null);
   const [album, setAlbum] = useState<Album | null>(null);
   const [position, setPosition] = useState<{ x: number; y: number } | null>(null);
@@ -312,7 +314,7 @@ export function PlaylistContextMenuProvider({
           showToast("Local file playlists cannot be shared.");
           return;
         }
-        shareUrl = generatePlaylistShareLink(playlist, shareableTracks);
+        shareUrl = generatePlaylistShareLink(playlist, shareableTracks, cloudProfile?.username);
       } else {
         const spotifyUrl = await SpotifyService.getSharableLink({
           type: "playlist",
@@ -320,7 +322,7 @@ export function PlaylistContextMenuProvider({
           id: playlist.id,
           fallbackUrl: getPlaylistUrl(playlist),
         }).catch(() => null);
-        shareUrl = spotifyUrl || generatePlaylistShareLink(playlist);
+        shareUrl = spotifyUrl || generatePlaylistShareLink(playlist, undefined, cloudProfile?.username);
       }
       await navigator.clipboard.writeText(shareUrl);
       showToast("Playlist share link copied!");

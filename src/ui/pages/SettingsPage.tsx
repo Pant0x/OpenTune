@@ -4,9 +4,7 @@ import {
   useEffect,
   useId,
   useState,
-  useSyncExternalStore,
 } from "react";
-import { getCloudSyncState, subscribeCloudSyncState, syncCloudLibrary } from "../../player/cloudLibrarySync";
 import { Switch } from "@/components/motion/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/motion/tabs";
 import { RangeSlider } from "@/components/motion/range-slider";
@@ -78,21 +76,17 @@ import { useT, type TranslationKey } from "../settings/i18n";
 import {
   setAutoplaySimilar,
   setDefaultPlaybackContext,
-  setDiscordDownloadButton,
   setDiscordStatusDisplay,
   setDoubleClickTrackAction,
   setPauseOnDeviceChange,
-  setSidebarOnlyPinned,
   setSignOutDownloadsPolicy,
   setVolumeHoldMode,
   setVolumeStepPercent,
   useAutoplaySimilar,
   useDefaultPlaybackContext,
-  useDiscordDownloadButton,
   useDiscordStatusDisplay,
   useDoubleClickTrackAction,
   usePauseOnDeviceChange,
-  useSidebarOnlyPinned,
   useSignOutDownloadsPolicy,
   useVolumeHoldMode,
   useVolumeStepPercent,
@@ -174,24 +168,11 @@ import {
   useLyricsFontScale,
 } from "../settings/lyricsFontScale";
 import {
-  TRANSLATION_LANGUAGES,
-  TRANSLATION_OFF,
-  getLanguageLabel,
-  setLyricsTranslationLang,
-  useLyricsTranslationLang,
-} from "../settings/lyricsTranslation";
-import {
   setToolbarItemVisible,
   TOOLBAR_ITEMS,
   useToolbarItemVisible,
 } from "../settings/toolbarItems";
 import { setMinimizeToTray, useMinimizeToTray } from "../settings/tray";
-import {
-  SIDEBAR_MODES,
-  setSidebarMode,
-  useSidebarMode,
-  type SidebarMode,
-} from "../settings/sidebarMode";
 import {
   useAudioEngineMode,
 } from "../settings/audioEngine";
@@ -218,11 +199,9 @@ import { DiscordRpcService } from "../../player/DiscordRPC";
 import {
   setDiscordArtistAvatar,
   setDiscordArtistHeader,
-  setDiscordShowButton,
   setDiscordShowTimestamps,
   useDiscordArtistAvatar,
   useDiscordPresenceEnabled,
-  useDiscordShowButton,
   useDiscordShowTimestamps,
 } from "../settings/discord";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -590,13 +569,6 @@ const SETTINGS_GROUPS: Array<{
         icon: PaletteIcon,
         keywords: ["appearance", "theme", "language", "arabic", "accent", "dark", "light", "lyrics", "system", "tray"],
       },
-      {
-        id: "window",
-        label: "Overlay",
-        description: "Floating desktop mini player overlay",
-        icon: QueuePanelIcon,
-        keywords: ["overlay", "mini", "floating", "top", "shortcut", "minimize"],
-      },
     ],
   },
   {
@@ -732,7 +704,6 @@ export function SettingsPage({
 
 
   const [activeTab, setActiveTab] = useState<SettingsTab>("account");
-  const cloudSync = useSyncExternalStore(subscribeCloudSyncState, getCloudSyncState, getCloudSyncState) as ReturnType<typeof getCloudSyncState>;
   const t = useT();
   const TAB_LABEL_KEYS: Partial<Record<SettingsTab, TranslationKey>> = {
     account: "settings.tabAccount",
@@ -762,10 +733,8 @@ export function SettingsPage({
   const pauseOnDeviceChange = usePauseOnDeviceChange();
   const volumeHoldMode = useVolumeHoldMode();
   const volumeStepPercent = useVolumeStepPercent();
-  const sidebarOnlyPinned = useSidebarOnlyPinned();
   const signOutDownloadsPolicy = useSignOutDownloadsPolicy();
   const discordStatusDisplay = useDiscordStatusDisplay();
-  const discordDownloadButton = useDiscordDownloadButton();
   const overlayPosition = useOverlayPosition();
   const overlayShortcut = useOverlayShortcut();
   const overlayAutoShowOnMinimize = useOverlayAutoShowOnMinimize();
@@ -800,10 +769,8 @@ export function SettingsPage({
   };
   const [listeningShortcut, setListeningShortcut] = useState<KeyboardShortcutAction | null>(null);
   const keyboardShortcuts = useKeyboardShortcuts();
-  const sidebarMode = useSidebarMode();
   const preferredLyricsSource = usePreferredLyricsSourceId();
   const lyricsFontScale = useLyricsFontScale();
-  const lyricsTranslationLang = useLyricsTranslationLang();
   const crossfadeSec = useCrossfadeSec();
   const gaplessEnabled = useGaplessEnabled();
   const downloadLocation = useDownloadLocation();
@@ -822,7 +789,6 @@ export function SettingsPage({
   const discordPresenceEnabled = useDiscordPresenceEnabled();
   const discordArtistAvatar = useDiscordArtistAvatar();
   const discordShowTimestamps = useDiscordShowTimestamps();
-  const discordShowButton = useDiscordShowButton();
 
   const localMusicFolder = useLocalMusicFolder();
   const [userStatus] = useUserStatus();
@@ -1788,31 +1754,6 @@ export function SettingsPage({
             </div>
           </section>
 
-          <section className="flex flex-col gap-2.5" aria-labelledby="account-cloud-sync-heading">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <h3 id="account-cloud-sync-heading" className="text-sm font-semibold text-foreground">OpenTune Cloud Sync</h3>
-                <p className="text-xs text-muted-foreground">
-                  Syncs your playlists, liked songs, saved albums, and followed artists across devices.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => void syncCloudLibrary({ force: true })}
-                disabled={cloudSync.status === "syncing" || !cloudProfile}
-                className="rounded-lg border border-border bg-card px-3 py-2 text-xs font-medium text-foreground transition hover:bg-muted disabled:opacity-50 cursor-pointer"
-              >
-                {cloudSync.status === "syncing" ? "Syncing..." : "Sync now"}
-              </button>
-            </div>
-            <div className="rounded-xl border border-border/60 bg-card/40 px-3 py-2.5 text-xs text-muted-foreground">
-              <div>Status: <span className="text-foreground">{!cloudProfile ? "Sign in to enable" : cloudSync.status}</span></div>
-              <div>Last sync: <span className="text-foreground">{cloudSync.lastSyncedAt ? new Date(cloudSync.lastSyncedAt).toLocaleString() : "Never"}</span></div>
-              <div>Pending changes: <span className="text-foreground">{cloudSync.pendingChanges}</span></div>
-              {cloudSync.lastError ? <div className="mt-1 text-destructive">{cloudSync.lastError}</div> : null}
-            </div>
-          </section>
-
           {/* Delete account link (Image 3) */}
           {cloudProfile && (
             <div className="flex flex-col gap-2">
@@ -1861,7 +1802,10 @@ export function SettingsPage({
                   className="size-12 shrink-0 rounded-xl object-cover bg-background/60 p-1 ring-1 ring-border/40"
                 />
                 <div className="flex min-w-0 flex-col">
-                  <strong className="text-sm font-semibold text-foreground">Discord app</strong>
+                  <strong className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
+                    <DiscordIcon size={14} />
+                    Discord app
+                  </strong>
                   <span className="truncate text-xs text-muted-foreground">
                     {discordPresenceEnabled
                       ? cloudProfile?.username
@@ -1920,20 +1864,16 @@ export function SettingsPage({
                 )}
               </div>
             </div>
-            {(discordShowButton || discordDownloadButton) && (
-              <div className="mt-3 flex flex-wrap gap-2 pt-2.5 border-t border-white/10">
-                {discordShowButton && (
-                  <div className="flex-1 rounded-lg bg-[#2b2d31] py-1.5 text-center text-xs font-medium text-zinc-200">
-                    Listen in OpenTune
-                  </div>
-                )}
-                {discordDownloadButton && (
-                  <div className="flex-1 rounded-lg bg-[#2b2d31] py-1.5 text-center text-xs font-medium text-zinc-200">
-                    Download OpenTune
-                  </div>
-                )}
+            <div className="mt-3 flex flex-wrap gap-2 pt-2.5 border-t border-white/10">
+              <div className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#2b2d31] py-1.5 text-center text-xs font-medium text-zinc-200">
+                <DiscordIcon size={12} />
+                Listen on OpenTune
               </div>
-            )}
+              <div className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#2b2d31] py-1.5 text-center text-xs font-medium text-zinc-200">
+                <DiscordIcon size={12} />
+                Download OpenTune
+              </div>
+            </div>
           </div>
 
           <section className="flex flex-col gap-2.5" aria-labelledby="discord-display-heading">
@@ -1987,35 +1927,6 @@ export function SettingsPage({
                 disabled={!discordPresenceEnabled}
                 onCheckedChange={(enabled) => {
                   setDiscordArtistAvatar(enabled);
-                  void DiscordRpcService.refreshFromSettings();
-                }}
-              />
-            </div>
-          </section>
-
-          <section className="flex flex-col gap-2.5" aria-labelledby="discord-buttons-heading">
-            <h3 id="discord-buttons-heading" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground px-1">
-              Profile buttons
-            </h3>
-            <div className={cn(SETTINGS_CARD, "divide-y divide-border/30 gap-0 py-2")}>
-              <SettingToggle
-                title="“Listen on OpenTune” button"
-                description="Add an interactive button linking to the song on OpenTune."
-                checked={discordShowButton}
-                disabled={!discordPresenceEnabled}
-                onCheckedChange={(enabled) => {
-                  setDiscordShowButton(enabled);
-                  void DiscordRpcService.refreshFromSettings();
-                }}
-              />
-
-              <SettingToggle
-                title="“Download OpenTune” button"
-                description="Add a secondary button on your Discord profile card linking to OpenTune releases."
-                checked={discordDownloadButton}
-                disabled={!discordPresenceEnabled}
-                onCheckedChange={(enabled) => {
-                  setDiscordDownloadButton(enabled);
                   void DiscordRpcService.refreshFromSettings();
                 }}
               />
@@ -2714,7 +2625,6 @@ export function SettingsPage({
               <div className="inline-flex rounded-xl border border-border/40 bg-card/55 p-1 text-xs">
                 {[
                   { id: "main" as const, label: "Main App", count: KEYBOARD_SHORTCUT_ACTIONS.length },
-                  { id: "overlay" as const, label: "Overlay", count: overlayItems.length },
                   { id: "global" as const, label: "Global", count: globalItems.length },
                 ].map((scope) => (
                   <button
@@ -3319,76 +3229,12 @@ export function SettingsPage({
             />
           </section>
 
-          {/* Sidebar Card — only real existing sidebar controls */}
-          <section className="flex flex-col gap-2.5" aria-labelledby="appearance-sidebar-heading">
-            <h3 id="appearance-sidebar-heading" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground px-1">
-              Sidebar
-            </h3>
-            <div className={cn(SETTINGS_CARD, "divide-y divide-border/30 gap-0 py-2")}>
-              <SettingRow
-                title="Library sidebar"
-                description="How much room the playlist rail takes on screen."
-              >
-                {() => (
-                  <Select
-                    className="w-48"
-                    value={sidebarMode}
-                    onValueChange={(value) => setSidebarMode(value as SidebarMode)}
-                  >
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {SIDEBAR_MODES.map((option) => (
-                        <SelectItem key={option.value} value={option.value}>
-                          {option.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                )}
-              </SettingRow>
-
-              <SettingToggle
-                title="Only pinned playlists"
-                description="Show only the playlists you pinned. Liked songs always stay."
-                checked={sidebarOnlyPinned}
-                onCheckedChange={setSidebarOnlyPinned}
-              />
-            </div>
-          </section>
-
           {/* Lyrics Section (Moved to Appearance) */}
           <section className="flex flex-col gap-2.5" aria-labelledby="library-lyrics-title">
             <h3 id="library-lyrics-title" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground px-1">
               Lyrics
             </h3>
             <div className={cn(SETTINGS_CARD, "divide-y divide-border/30 gap-0 py-2")}>
-              <SettingRow
-                title="Translate lyrics"
-                description="Show a translation under each line via Google Translate."
-              >
-                {(labelId) => (
-                  <Select
-                    className="w-48"
-                    value={lyricsTranslationLang}
-                    onValueChange={setLyricsTranslationLang}
-                  >
-                    <SelectTrigger aria-labelledby={labelId}>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value={TRANSLATION_OFF}>Off</SelectItem>
-                      {TRANSLATION_LANGUAGES.map((code) => (
-                        <SelectItem key={code} value={code}>
-                          {getLanguageLabel(code)}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                )}
-              </SettingRow>
-
               <SettingRow
                 title="Lyrics text size"
                 description="Scale the synced lyrics screen text."

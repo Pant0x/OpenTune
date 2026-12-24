@@ -29,7 +29,56 @@ import { getVideoArtworkFallback, isVideoThumbnailUrl } from "../datasource/yout
 import { SpotifyService } from "../services/SpotifyService";
 import { SoundCloudService } from "../services/SoundCloudService";
 import { lastFmScrobbleTrack, lastFmUpdateNowPlaying } from "../services/ExternalMusicApis";
+import { repairLocalPlaylistTrackIdentity } from "./localPlaylists";
+import { recordListeningPlay } from "./cloudLibrarySync";
 import * as rustAudio from "./rustAudio";
+
+function normalizeIdentityText(value: string | undefined): string {
+  return String(value || "")
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/\([^)]*\)|\[[^\]]*\]/g, " ")
+    .replace(/\b(?:feat\.?|ft\.?|featuring|official|audio|video|music|lyrics?|visualizer|topic|hd|hq|4k|remaster(?:ed)?)\b/gi, " ")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function tokensForIdentity(value: string | undefined): string[] {
+  return normalizeIdentityText(value).split(" ").filter((token) => token.length >= 2);
+}
+
+function identityTextOverlaps(a: string | undefined, b: string | undefined): boolean {
+  const normA = normalizeIdentityText(a);
+  const normB = normalizeIdentityText(b);
+  if (!normA || !normB) return false;
+  if (normA === normB || normA.includes(normB) || normB.includes(normA)) return true;
+  const tokensA = tokensForIdentity(a);
+  const tokensB = tokensForIdentity(b);
+  if (tokensA.length === 0 || tokensB.length === 0) return false;
+  const setB = new Set(tokensB);
+  const hits = tokensA.filter((token) => setB.has(token)).length;
+  return hits / Math.max(1, Math.min(tokensA.length, tokensB.length)) >= 0.6;
+}
+
+/** True when fetched YouTube metadata plausibly describes the same recording as the row. */
+function trackIdentityMatches(expected: Track, fetched: Track | null | undefined): boolean {
+  if (!fetched?.title) return true;
+  if (!identityTextOverlaps(expected.title, fetched.title)) return false;
+  const expectedArtist = expected.artist || expected.artists?.map((a) => a.name).join(", ") || "";
+  const fetchedArtist = fetched.artist || fetched.artists?.map((a) => a.name).join(", ") || "";
+  if (expectedArtist && fetchedArtist && !identityTextOverlaps(expectedArtist, fetchedArtist)) {
+    return false;
+  }
+  if (expected.durationSec && fetched.durationSec && expected.durationSec > 0 && fetched.durationSec > 0) {
+    const diff = Math.abs(expected.durationSec - fetched.durationSec);
+    if (diff > Math.max(15, expected.durationSec * 0.25)) return false;
+  }
+  return true;
+}
+
+const verifiedPlaylistTrackIdentities = new Set<string>();
+const playlistIdentityRepairCache = new Map<string, Track | null>();
 
 /**
  * How the queue advances. Repeat only — shuffle is a separate, independent flag.
@@ -221,6 +270,9 @@ function getDiscordArtworkUrl(track: Track): string | undefined {
  * persisted count, so a restored session is never truncated by this.
  */
 const MAX_PLAYBACK_HISTORY = 200;
+
+/** Video id -> official song (or null once looked up), so a row is only searched once. */
+const videoReleaseUpgradeCache = new Map<string, Track | null>();
 
 export class PlayerController {
   private readonly audioEngine = new AudioEngine();
@@ -550,7 +602,82 @@ export class PlayerController {
        * track is already known, a failed lookup falls back to what we have instead of
        * abandoning playback.
        */
-      const knownTrack = queuedTrack ?? getOfflineTrack(videoId);
+      let knownTrack = queuedTrack ?? getOfflineTrack(videoId);
+      /*
+       * A YouTube video row is not the release.
+       *
+       * Search and old playlist rows often point at the music-video upload of a song, which
+       * carries intros, skits and dialogue. When the row claims to be the song itself (no
+       * "video"/"visualizer"/"live" in the title), resolve the official song once, cache it,
+       * and play that instead. Bounded to two seconds so a slow lookup never blocks playback.
+       */
+      const looksLikeVideoTitle =
+        /\b(official\s+)?(music\s+)?video\b|\bvideo\s+clip\b/i.test(knownTrack?.title || "");
+      const isLiveOrFilm =
+        /\blive\s+(at|from|performance|session)\b|\bshort\s+film\b|\bcover\b|\bconcert\b/i.test(knownTrack?.title || "");
+      const needsReleaseUpgrade = Boolean(
+        knownTrack &&
+        knownTrack.source === "youtube" &&
+        /^[A-Za-z0-9_-]{11}$/.test(knownTrack.id) &&
+        !isLiveOrFilm &&
+        (knownTrack.isVideo === true || isVideoThumbnailUrl(knownTrack.artworkUrl) || looksLikeVideoTitle),
+      );
+      if (needsReleaseUpgrade && knownTrack) {
+        const upgradeKey = `video-release:${knownTrack.id}`;
+        let upgraded = videoReleaseUpgradeCache.get(upgradeKey);
+        if (upgraded === undefined) {
+          try {
+            const primaryArtist = (knownTrack.artist || "")
+              .split(/,|&|\bfeat\.?|\bft\.?|\bfeaturing\b/i)[0]
+              ?.trim() || knownTrack.artist || "";
+            const cleanTitle = (knownTrack.title || "")
+              .replace(/\([^)]*\)|\[[^\]]*\]/g, " ")
+              .replace(/\b(official\s+)?(music\s+)?video\b|\bvideo\s+clip\b|\bvisualizer\b|\bofficial\s+audio\b|\blyrics?\b/gi, " ")
+              .replace(/\s+/g, " ")
+              .trim();
+            const query = `${primaryArtist} ${cleanTitle}`.trim();
+            let found: Track | null = null;
+            if (query) {
+              const searchPromise =
+                this.dataSource.searchTracks?.(query).catch(() => []) ?? Promise.resolve([]);
+              const results = await Promise.race<Track[]>([
+                searchPromise,
+                new Promise<Track[]>((resolve) => globalThis.setTimeout(() => resolve([]), 3500)),
+              ]);
+              const songs = results.filter((t) => t.source === "youtube" && !t.isVideo);
+              found = findBestTrackMatch(songs, cleanTitle || knownTrack.title, knownTrack.artist, knownTrack.durationSec) ?? null;
+            }
+            upgraded = found;
+          } catch {
+            upgraded = null;
+          }
+          videoReleaseUpgradeCache.set(upgradeKey, upgraded ?? null);
+        }
+        if (upgraded) {
+          const videoKnown = knownTrack;
+          knownTrack = {
+            ...videoKnown,
+            id: upgraded.id,
+            source: upgraded.source,
+            // The cached stream URL may have expired; playback resolves a fresh one for the id.
+            streamUrl: undefined,
+            isVideo: false,
+            durationSec: videoKnown.durationSec ?? upgraded.durationSec,
+            album: videoKnown.album || upgraded.album,
+            albumId: videoKnown.albumId || upgraded.albumId,
+            artworkUrl: videoKnown.artworkUrl || upgraded.artworkUrl,
+          };
+          // Keep the queue rows on the same identity as playback, like the Spotify repair does.
+          for (const item of [...(playbackQueue ?? []), ...this.queue.all]) {
+            if (item.id !== videoKnown.id) continue;
+            if (normalizeIdentityText(item.title) !== normalizeIdentityText(videoKnown.title)) continue;
+            item.id = upgraded.id;
+            item.source = upgraded.source;
+            item.isVideo = false;
+            item.originalId = videoKnown.id;
+          }
+        }
+      }
       const mergeWithQueued = (fetched: Track): Track => {
         if (!queuedTrack) return sanitizeTrackArtists(fetched);
         // Always prioritize the exact album/playlist track title so features (e.g. feat. Don Toliver)
@@ -604,7 +731,8 @@ function findBestTrackMatch(
   originalArtist: string,
   targetDurationSec?: number,
 ): Track | undefined {
-  if (results.length === 0) return undefined;
+  const playableResults = results.filter((t) => t.source === "youtube" || t.source === "soundcloud");
+  if (playableResults.length === 0) return undefined;
 
   const cleanOrigTitle = originalTitle.toLowerCase().trim();
   const normOrigArtist = originalArtist
@@ -699,6 +827,14 @@ function findBestTrackMatch(
       score += 50;
     }
 
+    // Prefer the official release (audio song) over a music-video upload when both match:
+    // the video carries intros, skits and dialogue the release does not.
+    if (candidate.isVideo) {
+      score -= 35;
+    } else if (candidate.source === "youtube") {
+      score += 20;
+    }
+
     // Strict artist verification: never blindly pick an unrelated artist just for matching title
     const hasArtistOverlap = Boolean(
       primaryOrigArtist &&
@@ -744,7 +880,7 @@ function findBestTrackMatch(
     return score;
   };
 
-  const scored = results.map((track) => ({ track, score: scoreCandidate(track) }));
+  const scored = playableResults.map((track) => ({ track, score: scoreCandidate(track) }));
   scored.sort((a, b) => b.score - a.score);
 
   return scored[0] && scored[0].score >= 80 ? scored[0].track : undefined;
@@ -766,10 +902,10 @@ const spotifyToYoutubeTrackCache = new Map<string, Track>();
         let cached = spotifyToYoutubeTrackCache.get(videoId);
         if (!cached && typeof localStorage !== "undefined") {
           try {
-            const raw = localStorage.getItem(`sp_yt_v4_${videoId}`);
+            const raw = localStorage.getItem(`sp_yt_v5_${videoId}`);
             if (raw) {
               const parsed = JSON.parse(raw);
-              if (parsed && parsed.id) {
+              if (parsed && parsed.id && (parsed.source === "youtube" || parsed.source === "soundcloud")) {
                 cached = parsed;
                 spotifyToYoutubeTrackCache.set(videoId, parsed);
               }
@@ -860,7 +996,7 @@ const spotifyToYoutubeTrackCache = new Map<string, Track>();
           spotifyToYoutubeTrackCache.set(videoId, track);
           if (typeof localStorage !== "undefined") {
             try {
-              localStorage.setItem(`sp_yt_v4_${videoId}`, JSON.stringify(track));
+              localStorage.setItem(`sp_yt_v5_${videoId}`, JSON.stringify(track));
             } catch {}
           }
           const qItem = this.queue.all.find((item) => item.id === videoId || item.originalId === videoId);
@@ -878,21 +1014,123 @@ const spotifyToYoutubeTrackCache = new Map<string, Track>();
       } else if (queuedTrack?.source === "local") {
         track = queuedTrack;
       } else if (knownTrack) {
-        track = mergeWithQueued(knownTrack);
-        void this.dataSource.getTrack(track.id)
-          .then((fetched) => {
-            // A skip during the refresh makes this answer belong to a track nobody is on.
-            if (requestId !== this.playTrackRequestId) return;
-            this.setState({ currentTrack: mergeWithQueued(fetched) });
-          })
-          .catch((error) => {
-            // Playback is already under way on the known copy; this is a missing refresh, not
-            // a failure — offline is the ordinary case.
-            logInternalWarn("PlayerController.playTrackById metadata refresh failed", {
+        const identityKey = `${knownTrack.id}::${normalizeIdentityText(knownTrack.title)}::${normalizeIdentityText(knownTrack.artist)}`;
+        const fromLocalPlaylist = Boolean(knownTrack.playlistItemId?.startsWith("local-playlist-track:"));
+        const canValidateIdentity =
+          knownTrack.source === "youtube" &&
+          /^[A-Za-z0-9_-]{11}$/.test(knownTrack.id) &&
+          fromLocalPlaylist &&
+          !verifiedPlaylistTrackIdentities.has(identityKey);
+
+        if (canValidateIdentity) {
+          try {
+            const fetched = await this.dataSource.getTrack(knownTrack.id);
+            if (requestId !== this.playTrackRequestId) return false;
+            if (trackIdentityMatches(knownTrack, fetched)) {
+              verifiedPlaylistTrackIdentities.add(identityKey);
+              sanitizeTrackArtists(fetched);
+              track = mergeWithQueued(fetched);
+            } else {
+              // Stored playlist row points at a different video than its display metadata.
+              // Resolve the real song once, remember it, repair local playlists and queue.
+              let corrected = playlistIdentityRepairCache.get(identityKey) ?? null;
+              if (!playlistIdentityRepairCache.has(identityKey)) {
+                const primary = (knownTrack.artist || "").split(/,|&|\bfeat\.?|\bft\.?|\bfeaturing\b/i)[0]?.trim() || knownTrack.artist || "";
+                const cleanTitle = knownTrack.title.replace(/\([^)]*\)|\[[^\]]*\]/g, " ").trim();
+                const queries = Array.from(new Set([
+                  `${primary} ${cleanTitle}`.trim(),
+                  `${knownTrack.artist || ""} ${cleanTitle}`.trim(),
+                  cleanTitle,
+                ].filter(Boolean)));
+                let candidates: Track[] = [];
+                for (const query of queries) {
+                  const found = await this.dataSource.searchTracks?.(query).catch(() => []) ?? [];
+                  if (found.length > 0) {
+                    const seen = new Set(candidates.map((c) => c.id));
+                    candidates = [...candidates, ...found.filter((c) => !seen.has(c.id))];
+                  }
+                  if (candidates.length >= 20) break;
+                }
+                const youtubeCandidates = candidates.filter((c) => c.source === "youtube");
+                corrected = findBestTrackMatch(youtubeCandidates, knownTrack.title, knownTrack.artist, knownTrack.durationSec)
+                  ?? findBestTrackMatch(candidates, knownTrack.title, knownTrack.artist, knownTrack.durationSec)
+                  ?? null;
+                // Never return the same wrong video as its own correction.
+                if (corrected && corrected.id === knownTrack.id) corrected = null;
+                playlistIdentityRepairCache.set(identityKey, corrected);
+                if (corrected) {
+                  repairLocalPlaylistTrackIdentity({
+                    wrongId: knownTrack.id,
+                    wrongTitle: knownTrack.title,
+                    wrongArtist: knownTrack.artist,
+                    repaired: corrected,
+                  });
+                }
+              }
+              if (corrected) {
+                verifiedPlaylistTrackIdentities.add(identityKey);
+                const repairedTrack: Track = {
+                  ...knownTrack,
+                  id: corrected.id,
+                  source: corrected.source,
+                  streamUrl: corrected.streamUrl,
+                  isVideo: corrected.isVideo,
+                  durationSec: knownTrack.durationSec ?? corrected.durationSec,
+                  artworkUrl: knownTrack.artworkUrl || corrected.artworkUrl,
+                };
+                // Keep both the caller's queue objects and the live queue aligned with the
+                // repaired playback identity so previous/next no longer point at the wrong row.
+                for (const item of [...(playbackQueue ?? []), ...this.queue.all]) {
+                  if (item === queuedTrack) continue;
+                  if (item.id === knownTrack.id && normalizeIdentityText(item.title) === normalizeIdentityText(knownTrack.title)) {
+                    item.id = corrected.id;
+                    item.source = corrected.source;
+                    item.originalId = undefined;
+                  }
+                }
+                if (queuedTrack) {
+                  queuedTrack.id = corrected.id;
+                  queuedTrack.source = corrected.source;
+                  queuedTrack.originalId = undefined;
+                }
+                logInternalWarn("PlayerController.playTrackById repaired mismatched playlist identity", {
+                  wrongId: videoId,
+                  correctedId: corrected.id,
+                  title: knownTrack.title,
+                });
+                track = mergeWithQueued(repairedTrack);
+              } else {
+                track = mergeWithQueued(knownTrack);
+                logInternalWarn("PlayerController.playTrackById could not repair mismatched playlist identity", {
+                  videoId,
+                  title: knownTrack.title,
+                });
+              }
+            }
+          } catch (error) {
+            logInternalWarn("PlayerController.playTrackById identity validation failed", {
               videoId,
               error: error instanceof Error ? error.message : String(error),
             });
-          });
+            track = mergeWithQueued(knownTrack);
+          }
+        } else {
+          track = mergeWithQueued(knownTrack);
+          void this.dataSource.getTrack(track.id)
+            .then((fetched) => {
+              // A skip during the refresh makes this answer belong to a track nobody is on.
+              if (requestId !== this.playTrackRequestId) return;
+              this.setState({ currentTrack: mergeWithQueued(fetched) });
+            })
+            .catch((error) => {
+              // Playback is already under way on the known copy; this is a missing refresh, not
+              // a failure - offline is the ordinary case.
+              logInternalWarn("PlayerController.playTrackById metadata refresh failed", {
+                videoId,
+                error: error instanceof Error ? error.message : String(error),
+              });
+            });
+        }
       } else {
         track = mergeWithQueued(await this.dataSource.getTrack(videoId));
       }
@@ -980,6 +1218,8 @@ const spotifyToYoutubeTrackCache = new Map<string, Track>();
 
       this.setState({ status: "playing", error: null });
       saveLastPlayedTrack(track);
+      // Feeds community Top picks (non-blocking; no-op offline or for local files).
+      void recordListeningPlay(track);
       this.lastFmTrackStartSec = Math.floor(Date.now() / 1000);
       this.lastFmScrobbledKey = null;
       void lastFmUpdateNowPlaying({
@@ -2657,6 +2897,21 @@ const spotifyToYoutubeTrackCache = new Map<string, Track>();
   }
 
   async getLyrics(track: Track): Promise<Lyrics | null> {
-    return this.dataSource.getLyrics?.(track) ?? null;
+    const lyrics = await this.dataSource.getLyrics?.(track) ?? null;
+    if (!lyrics) return null;
+    // Every lyrics surface indexes `lines` directly, so a provider response without one
+    // (or with malformed entries) is normalized here once instead of crashing the page.
+    const lines = Array.isArray(lyrics.lines)
+      ? lyrics.lines.filter((line) => line && typeof line.text === "string")
+      : [];
+    const alternatives = Array.isArray(lyrics.alternatives)
+      ? lyrics.alternatives.filter((alt) => alt && Array.isArray(alt.lines))
+      : undefined;
+    if (lines.length === 0 && !alternatives?.length) return null;
+    return {
+      ...lyrics,
+      lines,
+      ...(alternatives ? { alternatives } : {}),
+    };
   }
 }

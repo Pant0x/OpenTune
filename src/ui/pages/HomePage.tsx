@@ -28,7 +28,13 @@ import {
 } from "../../player/myWaveEngine";
 import { getLocalPlaylistItems, subscribeToLocalPlaylists } from "../../player/localPlaylists";
 import { type PlayHistoryEntry, usePlayHistory } from "../../player/playHistory";
-import { fetchCommunityPlaylists, saveCommunityPlaylist, incrementCommunityPlayCount } from "../../player/cloudLibrarySync";
+import {
+  fetchCommunityPlaylists,
+  fetchCommunityTopAlbums,
+  fetchCommunityTopTracks,
+  incrementCommunityPlayCount,
+  saveCommunityPlaylist,
+} from "../../player/cloudLibrarySync";
 import {
   artistMatchesTarget,
   cleanArtistName,
@@ -48,7 +54,6 @@ import {
   trackIdentityKey,
   uniqueArtistNames,
 } from "../../player/homeRecommendations";
-import { friendsListeningService } from "../../lib/friendsListeningService";
 import { useT } from "../settings/i18n";
 
 interface PinnedSectionSpec {
@@ -171,6 +176,8 @@ interface PersonalizedDiscoveryResult {
   seedSongTracks: Track[];
   similarTrackResults: Track[][];
   similarAlbumResults: Album[][];
+  freshSongResults: Track[][];
+  freshAlbumResults: Album[][];
   succeededSources: number;
   attemptedSources: number;
 }
@@ -251,6 +258,7 @@ function splitMixedShelves(rawShelves: BrowseShelf[]): BrowseShelf[] {
 }
 
 const PERSONALIZED_SECTION_IDS = new Set([
+  "trending-songs-for-you",
   "for-you",
   "albums-for-you",
   "quick-picks",
@@ -268,38 +276,33 @@ function buildPinnedShelves(
   const usedYtIndices = new Set<number>();
 
   for (const section of PINNED_SECTIONS) {
-    // 1. Account Library (include Liked Music, local custom playlists & remote playlists)
+    // 1. Account Library (local custom playlists & remote playlists; exclude Liked Music)
     if (section.id === "from-your-library") {
-      const likedSongs = libraryState.library?.likedSongs ?? [];
       const userPlaylists = (libraryState.library?.playlists ?? []).filter(
-        (p) => p.id !== "SE" && !p.id.startsWith("MPSP") && !/^episodes for later$/i.test(p.title.trim()),
+        (p) =>
+          p.id !== "SE" &&
+          p.id !== "LM" &&
+          p.id !== "VLLM" &&
+          p.kind !== "liked-songs" &&
+          !p.id.startsWith("MPSP") &&
+          !/^episodes for later$/i.test(p.title.trim()) &&
+          !/^liked music$/i.test(p.title.trim()),
       );
       const userAlbums = libraryState.library?.albums ?? [];
 
-      const likedPlaylist: Playlist | null = likedSongs.length > 0 ? {
-        id: "LM",
-        title: "Liked Music",
-        owner: "Auto playlist",
-        artworkUrl: likedSongs[0]?.artworkUrl,
-        kind: "liked-songs",
-      } : null;
-
       const combinedPlaylists: Playlist[] = [];
       const seenPlaylistIds = new Set<string>();
-      for (const pl of [
-        ...(likedPlaylist ? [likedPlaylist] : []),
-        ...localPlaylists,
-        ...userPlaylists,
-      ]) {
-        if (!pl?.id || seenPlaylistIds.has(pl.id)) continue;
+      for (const pl of [...localPlaylists, ...userPlaylists]) {
+        if (!pl?.id || pl.id === "LM" || pl.id === "VLLM" || pl.kind === "liked-songs") continue;
+        if (seenPlaylistIds.has(pl.id)) continue;
         seenPlaylistIds.add(pl.id);
         combinedPlaylists.push(pl);
       }
 
-      if (combinedPlaylists.length > 0 || userAlbums.length > 0 || likedSongs.length > 0) {
+      if (combinedPlaylists.length > 0 || userAlbums.length > 0) {
         result.push({
           title: section.title,
-          tracks: likedSongs.slice(0, 10),
+          tracks: [],
           albums: userAlbums.slice(0, 10),
           playlists: combinedPlaylists.slice(0, 16),
           artists: [],
@@ -443,8 +446,12 @@ export function HomePage({
   }
 
   useEffect(() => {
+    // Wait for the library snapshot. Running against a half-loaded library painted one set
+    // of shelves and immediately replaced it with another once the data arrived.
+    if (libraryState.status === "loading") return;
     let active = true;
     let debounceTimer: number | undefined;
+    const isFirstRunForCache = lastEffectTasteSeedRef.current === undefined;
 
     async function fetchArtistTracks(artistName: string): Promise<SearchOutcome<Track>> {
       const res = await withTimeout(
@@ -484,6 +491,15 @@ export function HomePage({
         currentProfile.topArtists.length > 0 || currentProfile.recentNonLocalTracks.length > 0;
       const tasteChanged =
         cachedHomeTasteKey !== undefined && cachedHomeTasteKey !== currentProfile.tasteSeedKey;
+      // First pass after launch: if the persisted shelves were built for a different taste,
+      // drop them now and show the locally-computed sections instead of stale content that
+      // is about to be replaced anyway.
+      if (tasteChanged && isFirstRunForCache) {
+        cachedRealHomeShelves = null;
+        cachedFallbackShelves.clear();
+        setHomeShelves([]);
+        setIsLoadingHomeShelves(true);
+      }
 
       if (!cachedRealHomeShelves || cachedRealHomeShelves.length === 0) {
         setIsLoadingHomeShelves(true);
@@ -511,22 +527,29 @@ export function HomePage({
         missingSections.some((sec) => PERSONALIZED_SECTION_IDS.has(sec.id));
 
       const discoveryPromise: Promise<PersonalizedDiscoveryResult> = (async () => {
+        const emptyDiscovery: PersonalizedDiscoveryResult = {
+          queueBuckets: [],
+          queuePool: [],
+          recentTrackResults: [],
+          recentAlbumResults: [],
+          seedSongTracks: [],
+          similarTrackResults: [],
+          similarAlbumResults: [],
+          freshSongResults: [],
+          freshAlbumResults: [],
+          succeededSources: 0,
+          attemptedSources: 0,
+        };
         if (!needsPersonalizedDiscovery) {
-          return {
-            queueBuckets: [],
-            queuePool: [],
-            recentTrackResults: [],
-            recentAlbumResults: [],
-            seedSongTracks: [],
-            similarTrackResults: [],
-            similarAlbumResults: [],
-            succeededSources: 0,
-            attemptedSources: 0,
-          };
+          return emptyDiscovery;
         }
         const recentArtistsForSearch = uniqueArtistNames(
           [...currentProfile.recentArtists, ...currentProfile.topArtists],
-          3,
+          4,
+        );
+        const newSongArtists = uniqueArtistNames(
+          [...currentProfile.recentArtists, ...currentProfile.topArtists],
+          2,
         );
         const seedTracks = pickSeedTracks(currentProfile.recentNonLocalTracks, 2);
         const latestSeed = currentProfile.recentNonLocalTracks[0];
@@ -553,9 +576,56 @@ export function HomePage({
             ),
           };
         };
+        const fetchArtistNewSongs = async (artistName: string): Promise<SearchOutcome<Track>> => {
+          const res = await withTimeout(
+            searchController.searchCategory(`${artistName} new songs`, "song").catch(() => null),
+            null,
+            6000,
+          );
+          if (!res || !active) return { ok: false, items: [] };
+          return {
+            ok: true,
+            items: (res.tracks ?? []).filter(
+              (t) => isValidRecommendedArtistName(t.artist) && artistMatchesTarget(t.artist, artistName),
+            ),
+          };
+        };
+        const monthYear = new Date().toLocaleString("en-US", { month: "long", year: "numeric" });
+        const searchFreshSongs = async (): Promise<SearchOutcome<Track>> => {
+          // With listening history, genre-adjacent "new" music comes from the listener's and
+          // similar artists' catalogues. A generic "new songs <month>" search is how horoscope
+          // singles and compilation uploads ended up in For you, so it is only used cold.
+          if (hasPersonalTaste) return { ok: true, items: [] };
+          const res = await withTimeout(
+            searchController.searchCategory(`new songs ${monthYear}`, "song").catch(() => null),
+            null,
+            6000,
+          );
+          if (!res || !active) return { ok: false, items: [] };
+          return { ok: true, items: res.tracks ?? [] };
+        };
+        const searchFreshAlbums = async (): Promise<SearchOutcome<Album>> => {
+          if (hasPersonalTaste) return { ok: true, items: [] };
+          const res = await withTimeout(
+            searchController.searchCategory(`new albums ${monthYear}`, "album").catch(() => null),
+            null,
+            6000,
+          );
+          if (!res || !active) return { ok: false, items: [] };
+          return { ok: true, items: res.albums ?? [] };
+        };
 
-        // Round 1: Queue-style getUpNext seeds + searches grounded in listened artist/song names.
-        const [queueOutcomes, recentTrackOutcomes, recentAlbumOutcomes, seedSongOutcome] = await Promise.all([
+        // Round 1: Queue-style radio seeds + listened artists' songs/albums/new songs +
+        // fresh genre/new-release searches.
+        const [
+          queueOutcomes,
+          recentTrackOutcomes,
+          recentAlbumOutcomes,
+          seedSongOutcome,
+          newSongOutcomes,
+          freshSongOutcome,
+          freshAlbumOutcome,
+        ] = await Promise.all([
           Promise.all(
             seedTracks.map(async (seed): Promise<SearchOutcome<Track>> => {
               const tracks = await withTimeout<Track[] | null>(
@@ -569,17 +639,22 @@ export function HomePage({
           Promise.all(recentArtistsForSearch.map(fetchArtistTracks)),
           Promise.all(recentArtistsForSearch.map(fetchArtistAlbums)),
           searchSeedSong(),
+          Promise.all(newSongArtists.map(fetchArtistNewSongs)),
+          searchFreshSongs(),
+          searchFreshAlbums(),
         ]);
 
         const queueBuckets = queueOutcomes.filter((o) => o.items.length > 0).map((o) => o.items);
         const queuePool = queueBuckets.flat().filter(isCleanMusicTrack);
         const excludeForSimilar = [...recentArtistsForSearch, ...currentProfile.topArtists];
-        const similarArtists = pickSimilarArtists(queueBuckets, excludeForSimilar, 2);
+        const similarArtists = pickSimilarArtists(queueBuckets, excludeForSimilar, 3);
 
-        // Round 2: search verified tracks/albums for similar artists discovered from Queue.
-        const [similarTrackOutcomes, similarAlbumOutcomes] = await Promise.all([
+        // Round 2: similar (not-yet-listened) artists discovered from Queue get songs,
+        // albums and new songs — this supplies genre-adjacent discovery too.
+        const [similarTrackOutcomes, similarAlbumOutcomes, similarNewSongOutcomes] = await Promise.all([
           Promise.all(similarArtists.map(fetchArtistTracks)),
           Promise.all(similarArtists.map(fetchArtistAlbums)),
+          Promise.all(similarArtists.map(fetchArtistNewSongs)),
         ]);
 
         const allOutcomes = [
@@ -587,8 +662,12 @@ export function HomePage({
           ...recentTrackOutcomes,
           ...recentAlbumOutcomes,
           seedSongOutcome,
+          ...newSongOutcomes,
+          freshSongOutcome,
+          freshAlbumOutcome,
           ...similarTrackOutcomes,
           ...similarAlbumOutcomes,
+          ...similarNewSongOutcomes,
         ];
         return {
           queueBuckets,
@@ -598,6 +677,12 @@ export function HomePage({
           seedSongTracks: seedSongOutcome.items,
           similarTrackResults: similarTrackOutcomes.map((o) => o.items),
           similarAlbumResults: similarAlbumOutcomes.map((o) => o.items),
+          freshSongResults: [
+            freshSongOutcome.items,
+            ...newSongOutcomes.map((o) => o.items),
+            ...similarNewSongOutcomes.map((o) => o.items),
+          ].filter((list) => list.length > 0),
+          freshAlbumResults: [freshAlbumOutcome.items].filter((list) => list.length > 0),
           succeededSources: allOutcomes.filter((o) => o.ok).length,
           attemptedSources: allOutcomes.length,
         };
@@ -613,73 +698,27 @@ export function HomePage({
         ? Promise.all(
             missingSections.map(async (sec): Promise<SectionResult> => {
               try {
-                // 1. Top picks — what OpenTune app users listen to the most (live peer activity + most-played tracks & albums)
+                // 1. Top picks - what OpenTune users actually listen to (community data only)
                 if (sec.id === "trending-songs-for-you") {
-                  const friendTracks: Track[] = friendsListeningService
-                    .getFriendsList()
-                    .flatMap((friend) =>
-                      friend.track?.id
-                        ? [
-                            {
-                              id: friend.track.id,
-                              source: "youtube" as const,
-                              title: friend.track.title,
-                              artist: friend.track.artist,
-                              album: friend.track.album,
-                              artworkUrl: friend.track.artworkUrl,
-                            },
-                          ]
-                        : [],
-                    );
-
-                  const historyTracks = historyEntries.map((e) => e.track);
-                  const ytRecent = currentLibState.library?.recentlyPlayed ?? [];
-                  const liked = currentLibState.library?.likedSongs ?? [];
-
-                  // Rank tracks & albums by listening count across app users + local library
-                  const trackFreq = new Map<string, { track: Track; score: number }>();
-                  const bumpTrack = (t: Track, weight: number) => {
-                    if (!isCleanMusicTrack(t)) return;
-                    const existing = trackFreq.get(t.id);
-                    if (existing) existing.score += weight;
-                    else trackFreq.set(t.id, { track: t, score: weight });
-                  };
-                  friendTracks.forEach((t) => bumpTrack(t, 5));
-                  historyTracks.forEach((t) => bumpTrack(t, 2));
-                  ytRecent.forEach((t) => bumpTrack(t, 1.5));
-                  liked.slice(0, 30).forEach((t) => bumpTrack(t, 1));
-
-                  const topUserTracks = Array.from(trackFreq.values())
-                    .sort((a, b) => b.score - a.score)
-                    .map((entry) => entry.track)
-                    .slice(0, 16);
-
-                  // Also rank saved/most-listened albums from the user's library
-                  const albumFreq = new Map<string, { album: Album; score: number }>();
-                  for (const alb of currentLibState.library?.albums ?? []) {
-                    if (!alb?.id) continue;
-                    const normTitle = normalizeTextKey(alb.title);
-                    const plays = currentProfile.albumListenCounts.get(normTitle) ?? 0;
-                    albumFreq.set(alb.id, { album: alb, score: plays + 1 });
-                  }
-                  const topUserAlbums = Array.from(albumFreq.values())
-                    .sort((a, b) => b.score - a.score)
-                    .map((entry) => entry.album)
-                    .slice(0, 12);
-
-                  if (topUserTracks.length > 0 || topUserAlbums.length > 0) {
+                  const [communityTracks, communityAlbums] = await Promise.all([
+                    fetchCommunityTopTracks(16).catch(() => []),
+                    fetchCommunityTopAlbums(12).catch(() => []),
+                  ]);
+                  if (!active) return { sec, shelf: null };
+                  if (communityTracks.length > 0 || communityAlbums.length > 0) {
                     return {
                       sec,
                       shelf: {
                         title: sec.title,
-                        tracks: topUserTracks,
-                        albums: topUserAlbums,
+                        tracks: communityTracks,
+                        albums: communityAlbums,
                         playlists: [],
                         artists: [],
                         links: [],
                       },
                     };
                   }
+                  return { sec, shelf: null };
                 }
 
                 // 2. For you — Queue-style seeded radio + grounded artist/song search (no junk / no history)
@@ -688,12 +727,13 @@ export function HomePage({
                   if (!active) return { sec, shelf: null };
                   const buckets: Track[][] = [
                     ...discovery.queueBuckets,
+                    ...discovery.freshSongResults.filter((list) => list.length > 0),
                     ...discovery.recentTrackResults.filter((list) => list.length > 0),
                     ...(discovery.seedSongTracks.length > 0 ? [discovery.seedSongTracks] : []),
                     ...discovery.similarTrackResults.filter((list) => list.length > 0),
                   ];
                   const freshTracks = selectDiverseTracks(buckets, {
-                    limit: 24,
+                    limit: 36,
                     perArtistLimit: 3,
                     relaxedPerArtistLimit: 5,
                     excludeIds: currentProfile.knownTrackIds,
@@ -727,9 +767,10 @@ export function HomePage({
                   const buckets: Album[][] = [
                     ...discovery.recentAlbumResults.filter((list) => list.length > 0),
                     ...discovery.similarAlbumResults.filter((list) => list.length > 0),
+                    ...discovery.freshAlbumResults.filter((list) => list.length > 0),
                   ];
                   const combined = selectDiverseAlbums(buckets, {
-                    limit: 18,
+                    limit: 28,
                     perArtistLimit: 2,
                     maxListenedSongs: 3,
                     albumListenCounts: currentProfile.albumListenCounts,
@@ -755,29 +796,61 @@ export function HomePage({
                   }
                 }
 
-                // 4. Quick picks — Queue discoveries + recent tracks
+                // 4. Quick picks - mix of For you + community Top picks + Albums for you + history
                 if (sec.id === "quick-picks") {
                   const discovery = await discoveryPromise;
                   if (!active) return { sec, shelf: null };
-                  const pool: Track[] = [
-                    ...discovery.queuePool,
-                    ...currentProfile.recentNonLocalTracks,
+                  const [communityTopTracks, communityTopAlbums] = await Promise.all([
+                    fetchCommunityTopTracks(16).catch(() => []),
+                    fetchCommunityTopAlbums(12).catch(() => []),
+                  ]);
+                  if (!active) return { sec, shelf: null };
+                  const historyTracks = currentProfile.recentNonLocalTracks.filter(
+                    (track) => isEligibleForYouTrack(track, blockedArtists) && track.source !== "local",
+                  );
+                  const sources: Track[][] = [
+                    historyTracks,
+                    communityTopTracks,
+                    discovery.freshSongResults.flat(),
+                    ...discovery.recentTrackResults,
+                    ...discovery.similarTrackResults,
+                    ...discovery.queueBuckets,
                   ];
                   const seen = new Set<string>();
                   const personalizedPicks: Track[] = [];
-                  for (const t of pool) {
-                    if (!isEligibleForYouTrack(t, blockedArtists) || seen.has(t.id)) continue;
-                    seen.add(t.id);
-                    personalizedPicks.push(t);
-                    if (personalizedPicks.length >= 27) break;
+                  const maxLen = sources.reduce((max, list) => Math.max(max, list.length), 0);
+                  for (let i = 0; i < maxLen && personalizedPicks.length < 27; i += 1) {
+                    for (const list of sources) {
+                      const t = list[i];
+                      if (!t || seen.has(t.id)) continue;
+                      if (!isEligibleForYouTrack(t, blockedArtists)) continue;
+                      seen.add(t.id);
+                      personalizedPicks.push(t);
+                      if (personalizedPicks.length >= 27) break;
+                    }
                   }
-                  if (personalizedPicks.length >= 6) {
+                  const quickAlbums = selectDiverseAlbums(
+                    [
+                      ...discovery.recentAlbumResults.filter((list) => list.length > 0),
+                      ...discovery.similarAlbumResults.filter((list) => list.length > 0),
+                      ...discovery.freshAlbumResults.filter((list) => list.length > 0),
+                      communityTopAlbums,
+                    ],
+                    {
+                      limit: 9,
+                      perArtistLimit: 1,
+                      maxListenedSongs: 3,
+                      albumListenCounts: currentProfile.albumListenCounts,
+                      blockedArtists,
+                    },
+                  );
+                  if (personalizedPicks.length > 0 || quickAlbums.length > 0) {
                     return {
                       sec,
                       shelf: {
                         title: sec.title,
                         tracks: personalizedPicks,
-                        albums: [],
+                        albums: quickAlbums,
                         playlists: [],
                         artists: [],
                         links: [],
@@ -1007,7 +1080,7 @@ export function HomePage({
             className="pointer-events-none fixed inset-x-0 top-0 -z-10 h-96 opacity-90 transition-all duration-500"
             style={{
               background:
-                "radial-gradient(ellipse 78% 65% at 50% -10%, color-mix(in srgb, var(--color-primary) 20%, transparent), transparent 72%)",
+                "radial-gradient(ellipse 120% 85% at 0% 0%, color-mix(in srgb, var(--color-primary) 26%, transparent), transparent 74%)",
             }}
           />
           <section className="flex flex-col gap-3.5 pt-1">
@@ -1065,6 +1138,7 @@ function PremiumSquareCard({
   isPlaying,
   isCurrent,
   onClick,
+  onPlay,
   onContextMenu,
   sizeClass = "w-36 sm:w-40",
 }: {
@@ -1077,6 +1151,7 @@ function PremiumSquareCard({
   isPlaying?: boolean;
   isCurrent?: boolean;
   onClick: () => void;
+  onPlay?: () => void;
   onContextMenu?: (e: React.MouseEvent<HTMLDivElement>) => void;
   sizeClass?: string;
 }) {
@@ -1117,9 +1192,15 @@ function PremiumSquareCard({
             isCurrent ? "opacity-100" : "opacity-0 group-hover:opacity-100",
           )}
         />
-        <div
+        <button
+          type="button"
+          aria-label={isPlaying ? `Pause ${title}` : `Play ${title}`}
+          onClick={(event) => {
+            event.stopPropagation();
+            (onPlay ?? onClick)();
+          }}
           className={cn(
-            "absolute bottom-2.5 right-2.5 flex size-9 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg transition-all duration-200",
+            "absolute bottom-2.5 right-2.5 flex size-9 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg transition-all duration-200 cursor-pointer",
             isCurrent
               ? "opacity-100 translate-y-0"
               : "opacity-0 translate-y-1.5 group-hover:opacity-100 group-hover:translate-y-0",
@@ -1130,7 +1211,7 @@ function PremiumSquareCard({
           ) : (
             <PlayActiveIcon size={15} className="ml-0.5" />
           )}
-        </div>
+        </button>
       </div>
       <span
         className={cn(
@@ -1208,6 +1289,26 @@ function HomeFeaturedLayout({
     void fetchCommunityPlaylists(18).then((items) => { if (active) setCommunityPlaylists(items); }).catch(() => {});
     return () => { active = false; };
   }, []);
+  const [topPicksItems, setTopPicksItems] = useState<
+    Array<{ kind: "track"; track: Track } | { kind: "album"; album: Album }>
+  >([]);
+  useEffect(() => {
+    let active = true;
+    void Promise.all([
+      fetchCommunityTopTracks(16).catch(() => []),
+      fetchCommunityTopAlbums(12).catch(() => []),
+    ]).then(([songs, albums]) => {
+      if (!active) return;
+      const mixed: Array<{ kind: "track"; track: Track } | { kind: "album"; album: Album }> = [];
+      const maxLen = Math.max(songs.length, albums.length);
+      for (let i = 0; i < maxLen && mixed.length < 24; i += 1) {
+        if (songs[i]) mixed.push({ kind: "track", track: songs[i] });
+        if (albums[i] && mixed.length < 24) mixed.push({ kind: "album", album: albums[i] });
+      }
+      setTopPicksItems(mixed);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
   const albumsForYouScrollRef = useRef<HTMLDivElement>(null);
   const libraryScrollRef = useRef<HTMLDivElement>(null);
   const [quickPicksPage, setQuickPicksPage] = useState(0);
@@ -1257,19 +1358,31 @@ function HomeFeaturedLayout({
     libraryState.library?.artists?.length,
   ]);
 
-  // 1. Top picks: community mix of trending songs + trending/new release albums
-  const topPicksItems = useMemo(() => {
-    const tpShelf = shelves.find((s) => /^top picks$|^trending/i.test(s.title.trim()));
-    const songs = (tpShelf?.tracks ?? []).filter(isCleanMusicTrack);
-    const albums = tpShelf?.albums ?? [];
-    const mixed: ({ kind: "track"; track: Track } | { kind: "album"; album: Album })[] = [];
-    const maxLen = Math.max(songs.length, albums.length);
-    for (let i = 0; i < maxLen && mixed.length < 20; i++) {
-      if (songs[i]) mixed.push({ kind: "track", track: songs[i] });
-      if (albums[i] && mixed.length < 20) mixed.push({ kind: "album", album: albums[i] });
+  const playAlbum = async (album: Album) => {
+    try {
+      const albumTracks = await libraryController.getAlbumTracks(album);
+      if (albumTracks.length > 0) {
+        await playerController.playTrackById(albumTracks[0].id, albumTracks, true);
+        return;
+      }
+    } catch {
+      // fall through to opening the album
     }
-    return mixed;
-  }, [shelves]);
+    onOpenAlbum(album);
+  };
+
+  const playPlaylist = async (playlist: Playlist) => {
+    try {
+      const playlistTracks = await libraryController.getPlaylistTracks(playlist);
+      if (playlistTracks.length > 0) {
+        await playerController.playTrackById(playlistTracks[0].id, playlistTracks, true);
+        return;
+      }
+    } catch {
+      // fall through to opening the playlist
+    }
+    onOpenPlaylist(playlist);
+  };
 
   // 2. For you: fresh Queue-style recommendations ONLY (no wave/history junk, valid artist + artwork)
   const forYouTracks = useMemo(() => {
@@ -1277,6 +1390,7 @@ function HomeFeaturedLayout({
     const blocked = normalizeBlockedArtistSet(readBlockedArtists());
     const seenIds = new Set<string>();
     const seenKeys = new Set<string>();
+    const artistCounts = new Map<string, number>();
     const out: Track[] = [];
     for (const t of fyShelf?.tracks ?? []) {
       if (!isEligibleForYouTrack(t, blocked)) continue;
@@ -1284,10 +1398,14 @@ function HomeFeaturedLayout({
       const key = trackIdentityKey(t);
       if (key !== "::" && liveProfile.knownTrackKeys.has(key)) continue;
       if (seenIds.has(t.id) || (key !== "::" && seenKeys.has(key))) continue;
+      // Keep the first paint varied too: shelves can arrive one artist at a time.
+      const artistKey = normalizeTextKey(cleanArtistName(extractPrimaryArtist(t.artist ?? "")));
+      if (artistKey && (artistCounts.get(artistKey) ?? 0) >= 3) continue;
       seenIds.add(t.id);
       if (key !== "::") seenKeys.add(key);
+      if (artistKey) artistCounts.set(artistKey, (artistCounts.get(artistKey) ?? 0) + 1);
       out.push(t);
-      if (out.length >= 16) break;
+      if (out.length >= 24) break;
     }
     return out;
   }, [shelves, liveProfile]);
@@ -1298,6 +1416,7 @@ function HomeFeaturedLayout({
     const blocked = normalizeBlockedArtistSet(readBlockedArtists());
     const seenIds = new Set<string>();
     const seenKeys = new Set<string>();
+    const artistCounts = new Map<string, number>();
     const out: Album[] = [];
     for (const alb of primary) {
       if (!isEligibleForYouAlbum(alb, blocked)) continue;
@@ -1305,53 +1424,80 @@ function HomeFeaturedLayout({
       if (listenedCount > 3) continue;
       const key = `${normalizeTextKey(alb.title)}::${normalizeTextKey(cleanArtistName(extractPrimaryArtist(alb.artist ?? "")))}`;
       if (seenIds.has(alb.id) || seenKeys.has(key)) continue;
+      // Max two albums per artist, so a half-loaded shelf never shows one artist wall.
+      const artistKey = normalizeTextKey(cleanArtistName(extractPrimaryArtist(alb.artist ?? "")));
+      if (artistKey && (artistCounts.get(artistKey) ?? 0) >= 2) continue;
       seenIds.add(alb.id);
       seenKeys.add(key);
+      if (artistKey) artistCounts.set(artistKey, (artistCounts.get(artistKey) ?? 0) + 1);
       out.push(alb);
-      if (out.length >= 16) break;
+      if (out.length >= 24) break;
     }
     return out;
   }, [shelves, liveProfile]);
 
-  // 4. Quick picks (3x3 compact grid): mix of For you + related/wave + history (Top picks excluded)
-  const quickPicksTracks = useMemo(() => {
-    const qp = shelves.find((s) => /quick picks|listening right now/i.test(s.title))?.tracks ?? [];
-    const hist = historyEntries.map((e) => e.track);
-    const lists = [forYouTracks, qp, waveTracks, hist];
+  // 4. Quick picks (3x3 compact grid): mix of For you + Top picks + Albums for you + history
+  type QuickPickItem = { kind: "track"; track: Track } | { kind: "album"; album: Album };
+  const quickPickItems = useMemo(() => {
+    const qp = shelves.find((s) => /quick picks|listening right now/i.test(s.title));
+    const hist = historyEntries
+      .map((e) => e.track)
+      .filter((t) => t && isCleanMusicTrack(t) && isValidRecommendedArtistName(t.artist));
+    const communityTracks = topPicksItems.flatMap((item) => (item.kind === "track" ? [item.track] : []));
+    const communityAlbums = topPicksItems.flatMap((item) => (item.kind === "album" ? [item.album] : []));
+    const lists: QuickPickItem[][] = [
+      forYouTracks.map((track) => ({ kind: "track" as const, track })),
+      communityTracks.map((track) => ({ kind: "track" as const, track })),
+      albumsForYou.map((album) => ({ kind: "album" as const, album })),
+      hist.map((track) => ({ kind: "track" as const, track })),
+      (qp?.tracks ?? []).map((track) => ({ kind: "track" as const, track })),
+      communityAlbums.map((album) => ({ kind: "album" as const, album })),
+      (qp?.albums ?? []).map((album) => ({ kind: "album" as const, album })),
+      waveTracks.map((track) => ({ kind: "track" as const, track })),
+    ];
     const seen = new Set<string>();
-    const out: Track[] = [];
-    for (let i = 0; i < 18 && out.length < 27; i++) {
+    const out: QuickPickItem[] = [];
+    const maxLen = lists.reduce((max, list) => Math.max(max, list.length), 0);
+    for (let i = 0; i < maxLen && out.length < 27; i += 1) {
       for (const list of lists) {
-        const t = list[i];
-        if (!t || !isCleanMusicTrack(t) || !isValidRecommendedArtistName(t.artist) || seen.has(t.id)) {
+        const item = list[i];
+        if (!item) continue;
+        const key = item.kind === "track" ? `t:${item.track.id}` : `a:${item.album.id}`;
+        if (seen.has(key)) continue;
+        if (item.kind === "track") {
+          if (!isCleanMusicTrack(item.track) || !isValidRecommendedArtistName(item.track.artist)) continue;
+        } else if (!isEligibleForYouAlbum(item.album)) {
           continue;
         }
-        seen.add(t.id);
-        out.push(t);
+        seen.add(key);
+        out.push(item);
         if (out.length >= 27) break;
       }
     }
     return out;
-  }, [shelves, forYouTracks, waveTracks, historyEntries]);
+  }, [shelves, forYouTracks, albumsForYou, topPicksItems, historyEntries, waveTracks]);
+  const quickPicksTracks = useMemo(
+    () => quickPickItems.flatMap((item) => (item.kind === "track" ? [item.track] : [])),
+    [quickPickItems],
+  );
 
-  const totalQpPages = Math.max(1, Math.ceil(quickPicksTracks.length / 9));
+  const totalQpPages = Math.max(1, Math.ceil(quickPickItems.length / 9));
   const safeQpPage = Math.min(quickPicksPage, totalQpPages - 1);
-  const visibleQuickPicks = quickPicksTracks.slice(safeQpPage * 9, safeQpPage * 9 + 9);
+  const visibleQuickPicks = quickPickItems.slice(safeQpPage * 9, safeQpPage * 9 + 9);
 
   // 5. Jump back in: JUST listening history (newest first)
   const jumpBackInTracks = useMemo(() => {
-    const localRecent = historyEntries.map((entry) => entry.track);
-    const ytRecent = libraryState.library?.recentlyPlayed ?? [];
     const seen = new Set<string>();
     const out: Track[] = [];
-    for (const t of [...localRecent, ...ytRecent]) {
-      if (!isCleanMusicTrack(t) || seen.has(t.id)) continue;
+    for (const entry of historyEntries) {
+      const t = entry.track;
+      if (!t || !isCleanMusicTrack(t) || seen.has(t.id)) continue;
       seen.add(t.id);
       out.push(t);
       if (out.length >= 16) break;
     }
     return out;
-  }, [historyEntries, libraryState.library?.recentlyPlayed]);
+  }, [historyEntries]);
 
   // 5. Only keep "From your library" underneath (all other extra shelves removed)
   const libraryShelf = useMemo(() => {
@@ -1370,7 +1516,7 @@ function HomeFeaturedLayout({
         className="pointer-events-none fixed inset-x-0 top-0 -z-10 h-96 opacity-90 transition-all duration-500"
         style={{
           background:
-            "radial-gradient(ellipse 78% 65% at 50% -10%, color-mix(in srgb, var(--color-primary) 20%, transparent), transparent 72%)",
+            "radial-gradient(ellipse 120% 85% at 0% 0%, color-mix(in srgb, var(--color-primary) 26%, transparent), transparent 74%)",
         }}
       />
       {/* Section 1: Top picks (Community mix of trending songs + albums) */}
@@ -1414,6 +1560,7 @@ function HomeFeaturedLayout({
                     title={album.title}
                     subtitle={album.artist ? `${album.artist} · Album` : "Album"}
                     onClick={() => onOpenAlbum(album)}
+                    onPlay={() => void playAlbum(album)}
                     onContextMenu={(event) => openAlbumMenu(event, album)}
                   />
                 );
@@ -1518,7 +1665,7 @@ function HomeFeaturedLayout({
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => onOpenAlbum(albumsForYou[0])}
+                onClick={() => void playAlbum(albumsForYou[0])}
                 className="flex items-center gap-1.5 rounded-full bg-white/[0.07] px-3 py-1 text-xs font-medium text-foreground transition-all hover:bg-white/[0.13] cursor-pointer"
               >
                 <PlayActiveIcon size={12} className="text-primary" />
@@ -1554,6 +1701,7 @@ function HomeFeaturedLayout({
                 title={album.title}
                 subtitle={album.artist || "Album"}
                 onClick={() => onOpenAlbum(album)}
+                onPlay={() => void playAlbum(album)}
                 onContextMenu={(event) => openAlbumMenu(event, album)}
               />
             ))}
@@ -1569,14 +1717,16 @@ function HomeFeaturedLayout({
               <AccentHeading text={t("home.quickPicks")} />
             </h2>
             <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => void playerController.playTrackById(quickPicksTracks[0].id, quickPicksTracks, true)}
-                className="flex items-center gap-1.5 rounded-full bg-white/[0.07] px-3 py-1 text-xs font-medium text-foreground transition-all hover:bg-white/[0.13] cursor-pointer"
-              >
-                <PlayActiveIcon size={12} className="text-primary" />
-                <span>Play all</span>
-              </button>
+              {quickPicksTracks.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => void playerController.playTrackById(quickPicksTracks[0].id, quickPicksTracks, true)}
+                  className="flex items-center gap-1.5 rounded-full bg-white/[0.07] px-3 py-1 text-xs font-medium text-foreground transition-all hover:bg-white/[0.13] cursor-pointer"
+                >
+                  <PlayActiveIcon size={12} className="text-primary" />
+                  <span>Play all</span>
+                </button>
+              )}
               {totalQpPages > 1 && (
                 <>
                   <button
@@ -1603,14 +1753,58 @@ function HomeFeaturedLayout({
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-x-6 gap-y-1.5">
-            {visibleQuickPicks.map((track) => {
+            {visibleQuickPicks.map((item) => {
+              if (item.kind === "album") {
+                const album = item.album;
+                return (
+                  <div
+                    key={`qp-alb:${album.id}`}
+                    onClick={() => onOpenAlbum(album)}
+                    onContextMenu={(e) => openAlbumMenu(e, album)}
+                    className="group flex items-center gap-3 rounded-xl px-2.5 py-2 transition-colors hover:bg-white/[0.06] cursor-pointer min-w-0"
+                  >
+                    <div className="relative size-11 shrink-0 rounded-lg overflow-hidden bg-white/[0.04]">
+                      <TrackArtwork
+                        artworkUrl={album.artworkUrl}
+                        size={48}
+                        preferProxy
+                        className="size-full object-cover"
+                        iconSize={18}
+                      />
+                      <button
+                        type="button"
+                        aria-label={`Play ${album.title}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void playAlbum(album);
+                        }}
+                        className="absolute inset-0 flex items-center justify-center bg-black/50 opacity-0 transition-opacity group-hover:opacity-100 cursor-pointer"
+                      >
+                        <PlayActiveIcon size={15} className="text-white ml-0.5" />
+                      </button>
+                    </div>
+                    <div className="min-w-0 flex-1 flex flex-col gap-0.5">
+                      <span className="text-[13px] font-semibold truncate leading-tight text-foreground group-hover:text-white">
+                        {album.title}
+                      </span>
+                      <span className="text-xs text-muted-foreground/80 truncate leading-tight">
+                        {album.artist || "Album"}
+                      </span>
+                    </div>
+                    <span className="shrink-0 text-[10px] font-medium uppercase tracking-wide text-muted-foreground/70">
+                      Album
+                    </span>
+                  </div>
+                );
+              }
+              const track = item.track;
               const isCurrent = currentTrackId === track.id;
               const isTrackPlaying = isCurrent && isPlaying;
               const isLiked = likedTrackIds.has(track.id);
               const art = track.artworkUrl || getVideoArtworkFallback(track.id);
               return (
                 <div
-                  key={track.id}
+                  key={`qp-trk:${track.id}`}
                   onClick={() => void playerController.playTrackById(track.id, quickPicksTracks, true)}
                   onContextMenu={(e) => openTrackMenu(e, track)}
                   className={cn(
@@ -1757,37 +1951,56 @@ function HomeFeaturedLayout({
       )}
 
 
-      {/* Section: From Community */}
+      {/* Section: Tuners Playlists (public community playlists) */}
       {communityPlaylists.length > 0 && (
         <section className="flex flex-col gap-3.5">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-[22px] font-bold tracking-tight text-foreground">
-              From <span className="text-primary">Community</span>
+              Tuners <span className="text-primary">Playlists</span>
             </h2>
             <div className="flex items-center gap-1.5">
-              <button type="button" aria-label="Scroll From Community left" onClick={() => scrollRow(communityScrollRef, "left")} className="grid size-7 place-items-center rounded-full bg-white/[0.06] text-muted-foreground transition hover:bg-white/[0.12] hover:text-foreground cursor-pointer"><ArrowLeftIcon size={13} /></button>
-              <button type="button" aria-label="Scroll From Community right" onClick={() => scrollRow(communityScrollRef, "right")} className="grid size-7 place-items-center rounded-full bg-white/[0.06] text-muted-foreground transition hover:bg-white/[0.12] hover:text-foreground cursor-pointer"><ArrowRightIcon size={13} /></button>
+              <button type="button" aria-label="Scroll Tuners Playlists left" onClick={() => scrollRow(communityScrollRef, "left")} className="grid size-7 place-items-center rounded-full bg-white/[0.06] text-muted-foreground transition hover:bg-white/[0.12] hover:text-foreground cursor-pointer"><ArrowLeftIcon size={13} /></button>
+              <button type="button" aria-label="Scroll Tuners Playlists right" onClick={() => scrollRow(communityScrollRef, "right")} className="grid size-7 place-items-center rounded-full bg-white/[0.06] text-muted-foreground transition hover:bg-white/[0.12] hover:text-foreground cursor-pointer"><ArrowRightIcon size={13} /></button>
             </div>
           </div>
           <div ref={communityScrollRef} className="flex gap-4 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            {communityPlaylists.map((playlist) => (
-              <div key={playlist.id} className="group w-36 sm:w-40 shrink-0">
-                <button type="button" onClick={() => { void incrementCommunityPlayCount(playlist.id); onOpenPlaylist(playlist); }} className="w-full text-left cursor-pointer">
-                  <div className="relative aspect-square w-full overflow-hidden rounded-2xl bg-white/[0.04] shadow-md">
-                    <TrackArtwork artworkUrl={playlist.artworkUrl} size={220} variant="playlist" className="size-full object-cover" />
+            {communityPlaylists.map((playlist) => {
+              const displayName = (playlist.ownerUsername || playlist.owner || "OpenTune user").trim() || "OpenTune user";
+              const avatarUrl = playlist.ownerAvatarUrl;
+              return (
+                <div key={playlist.id} className="group w-36 sm:w-40 shrink-0">
+                  <button type="button" onClick={() => { void incrementCommunityPlayCount(playlist.id); onOpenPlaylist(playlist); }} className="w-full text-left cursor-pointer">
+                    <div className="relative aspect-square w-full overflow-hidden rounded-2xl bg-white/[0.04] shadow-md">
+                      <TrackArtwork artworkUrl={playlist.artworkUrl} size={220} variant="playlist" className="size-full object-cover" />
+                    </div>
+                    <div className="mt-2 min-w-0">
+                      <div className="truncate text-[13px] font-semibold text-foreground group-hover:text-primary transition-colors">{playlist.title}</div>
+                      <div className="mt-1 flex items-center gap-1.5 min-w-0 text-xs text-muted-foreground">
+                        {avatarUrl ? (
+                          <img
+                            src={avatarUrl}
+                            alt=""
+                            className="size-4 shrink-0 rounded-full object-cover"
+                            referrerPolicy="no-referrer"
+                          />
+                        ) : (
+                          <span className="grid size-4 shrink-0 place-items-center rounded-full bg-primary/20 text-[9px] font-bold text-primary">
+                            {displayName.slice(0, 1).toUpperCase()}
+                          </span>
+                        )}
+                        <span className="truncate">{displayName}</span>
+                        <span className="text-muted-foreground/50">·</span>
+                        <span className="shrink-0">Playlist</span>
+                      </div>
+                    </div>
+                  </button>
+                  <div className="mt-2 flex items-center gap-2">
+                    <button type="button" onClick={() => { void saveCommunityPlaylist(playlist.id).then((saved) => { if (saved) onOpenPlaylist(saved); }); }} className="rounded-full bg-white/[0.07] px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-white/[0.12] cursor-pointer">Save</button>
+                    <button type="button" onClick={() => { void incrementCommunityPlayCount(playlist.id); onOpenPlaylist(playlist); }} className="rounded-full bg-white/[0.07] px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-white/[0.12] cursor-pointer">Play</button>
                   </div>
-                  <div className="mt-2 min-w-0">
-                    <div className="truncate text-[13px] font-semibold text-foreground">{playlist.title}</div>
-                    <div className="truncate text-xs text-muted-foreground">by {playlist.owner || "OpenTune user"}</div>
-                    <div className="mt-0.5 truncate text-[11px] text-muted-foreground/80">▶ {playlist.playCount ?? 0} · ♥ {playlist.saveCount ?? 0}</div>
-                  </div>
-                </button>
-                <div className="mt-2 flex items-center gap-2">
-                  <button type="button" onClick={() => { void saveCommunityPlaylist(playlist.id).then((saved) => { if (saved) onOpenPlaylist(saved); }); }} className="rounded-full bg-white/[0.07] px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-white/[0.12] cursor-pointer">Save</button>
-                  <button type="button" onClick={() => { void incrementCommunityPlayCount(playlist.id); onOpenPlaylist(playlist); }} className="rounded-full bg-white/[0.07] px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-white/[0.12] cursor-pointer">Play</button>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </section>
       )}
@@ -1830,6 +2043,7 @@ function HomeFeaturedLayout({
                 title={playlist.title}
                 subtitle={playlist.owner || "Playlist"}
                 onClick={() => onOpenPlaylist(playlist)}
+                onPlay={() => void playPlaylist(playlist)}
                 onContextMenu={(event) => openPlaylistMenu(event, playlist)}
               />
             ))}
@@ -1840,6 +2054,7 @@ function HomeFeaturedLayout({
                 title={album.title}
                 subtitle={album.artist || "Album"}
                 onClick={() => onOpenAlbum(album)}
+                onPlay={() => void playAlbum(album)}
                 onContextMenu={(event) => openAlbumMenu(event, album)}
               />
             ))}

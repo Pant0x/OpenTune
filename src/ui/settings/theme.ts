@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { getAppSetting, setAppSetting } from "../../internal/appSettings";
+import { applyAccentColor } from "./accentAndLanguage";
 
 /**
  * Colour theme. `system` follows the OS and keeps following it — it is not resolved
@@ -57,6 +58,8 @@ export function applyTheme(preference = readThemePreference()): void {
     document.documentElement.classList.add("dark");
     document.documentElement.classList.remove("light");
   }
+  // The accent's light-mode fallback depends on the resolved theme, so re-apply it here.
+  applyAccentColor();
 }
 
 export function setThemePreference(preference: ThemePreference): void {

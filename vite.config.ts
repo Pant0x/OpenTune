@@ -42,7 +42,9 @@ export default defineConfig(async () => ({
       : undefined,
     watch: {
       // 3. tell Vite to ignore watching `src-tauri`
-      ignored: ["**/src-tauri/**"],
+      // The cleaned release copy is a full second project inside the tree; watching it
+      // made Vite reload on its files (and choke on locked assets).
+      ignored: ["**/src-tauri/**", "**/OpenTune - Cleaned/**", "**/APK/**", "**/V2/**", "**/V3/**"],
     },
   },
 }));

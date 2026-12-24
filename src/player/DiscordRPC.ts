@@ -4,7 +4,6 @@ import {
   getDiscordArtistHeader,
   getDiscordCustomClientId,
   getDiscordPresenceEnabled,
-  getDiscordShowButton,
   getDiscordShowTimestamps,
   setDiscordPresenceEnabled,
 } from "../ui/settings/discord";
@@ -25,12 +24,15 @@ export interface DiscordPresenceData {
   showTimestamps?: boolean;
   buttonLabel?: string;
   buttonUrl?: string;
+  button2Label?: string;
+  button2Url?: string;
   clientId?: string;
 }
 
 const DISCORD_TEXT_LIMIT = 128;
-const DISCORD_BUTTON_LABEL_LIMIT = 32;
 const DISCORD_ASSET_URL_LIMIT = 1024;
+const OPENTUNE_APP_URL = "https://github.com/Pant0x/OpenTune";
+const OPENTUNE_DOWNLOAD_URL = "https://github.com/Pant0x/OpenTune/releases/latest";
 const TRUSTED_PRESENCE_LINK_HOSTS = new Set([
   "music.youtube.com",
   "youtube.com",
@@ -81,13 +83,17 @@ export function presenceDedupeKey(data: DiscordPresenceData): string {
 }
 
 function sanitizePresenceData(data: DiscordPresenceData): DiscordPresenceData {
-  const showButton = getDiscordShowButton();
-  const rawButtonLabel = showButton ? data.buttonLabel?.replace(/\s+/g, " ").trim() : undefined;
-  const buttonLabel = rawButtonLabel
-    ? rawButtonLabel.slice(0, DISCORD_BUTTON_LABEL_LIMIT)
-    : undefined;
-  const buttonUrl = showButton ? sanitizePresenceLink(data.buttonUrl) : undefined;
   const customClientId = (data.clientId ?? getDiscordCustomClientId()).replace(/\D/g, "");
+  // Both profile-card buttons are part of the OpenTune presence by design and are no
+  // longer user options: one opens the playing song, the other the download page.
+  const listenUrl =
+    sanitizePresenceLink(data.songUrl)
+    ?? sanitizePresenceLink(data.buttonUrl)
+    ?? OPENTUNE_APP_URL;
+  const buttonLabel = "Listen on OpenTune";
+  const buttonUrl = listenUrl;
+  const button2Label = "Download OpenTune";
+  const button2Url = OPENTUNE_DOWNLOAD_URL;
 
   return {
     title: sanitizeDiscordText(data.title),
@@ -103,8 +109,10 @@ function sanitizePresenceData(data: DiscordPresenceData): DiscordPresenceData {
     isPlaying: data.isPlaying,
     statusDisplayType: data.statusDisplayType ?? (getDiscordArtistHeader() ? 1 : 0),
     showTimestamps: data.showTimestamps ?? getDiscordShowTimestamps(),
-    buttonLabel: buttonLabel && buttonUrl ? buttonLabel : undefined,
-    buttonUrl: buttonLabel && buttonUrl ? buttonUrl : undefined,
+    buttonLabel,
+    buttonUrl,
+    button2Label,
+    button2Url,
     clientId: customClientId.length >= 15 ? customClientId : undefined,
   };
 }
@@ -226,12 +234,15 @@ export class DiscordRpcService {
         const elapsedSinceLast = (Date.now() - this.lastSentWallClock) / 1000;
         const expectedCurrentTime = this.lastSentCurrentTime + elapsedSinceLast;
         const drift = Math.abs(safeData.currentTime - expectedCurrentTime);
-        // If drift is within 2 seconds, Discord's internal clock is in sync; skip IPC round trip
-        if (drift <= 2) {
+        // If drift is within 1 second, Discord's internal clock is in sync; skip IPC round trip
+        if (drift <= 1) {
           return;
         }
       } else {
-        return;
+        // Paused: only re-send when the position actually moved (a seek), otherwise the
+        // interval-driven emits would keep reopening the cleared activity.
+        const drift = Math.abs(safeData.currentTime - this.lastSentCurrentTime);
+        if (drift <= 1) return;
       }
     }
 
@@ -263,6 +274,8 @@ export class DiscordRpcService {
         showTimestamps: safeData.showTimestamps ?? true,
         buttonLabel: safeData.buttonLabel ?? null,
         buttonUrl: safeData.buttonUrl ?? null,
+        button2Label: safeData.button2Label ?? null,
+        button2Url: safeData.button2Url ?? null,
         clientId: safeData.clientId ?? null,
       });
 
@@ -346,12 +359,21 @@ export class DiscordRpcService {
       return;
     }
     if (!this.currentTrackData) return;
+    // The stored position is a snapshot; advance it by wall clock so re-sending after a
+    // settings change does not move Discord's progress bar backwards.
+    const estimatedCurrentTime = this.currentTrackData.isPlaying && this.lastUpdateTime > 0
+      ? Math.min(
+          this.currentTrackData.duration,
+          this.currentTrackData.currentTime + (Date.now() - this.lastUpdateTime) / 1000,
+        )
+      : this.currentTrackData.currentTime;
     const base = {
       ...this.currentTrackData,
+      currentTime: Math.floor(estimatedCurrentTime),
       statusDisplayType: undefined,
       showTimestamps: undefined,
-      buttonLabel: this.currentTrackData.buttonLabel ?? "Listen in OpenTune",
-      buttonUrl: this.currentTrackData.buttonUrl ?? this.currentTrackData.songUrl,
+      buttonLabel: undefined,
+      buttonUrl: undefined,
       clientId: undefined,
     };
     this.resetLastSentKey();
@@ -375,30 +397,12 @@ export class DiscordRpcService {
   }
 
   /**
-   * Start periodic presence updates to keep the connection alive
-   * and ensure the progress bar stays accurate
+   * Discord runs its own clock from the timestamps sent on play, seek and track change.
+   * Re-sending synthetic positions on a timer is what made the progress bar jump, so there
+   * is nothing periodic left to start.
    */
   static async startPeriodicUpdates(): Promise<void> {
-    if (this.presenceUpdateInterval !== null) {
-      return; // Already running
-    }
-
-    // Update every 30 seconds while playing
-    this.presenceUpdateInterval = window.setInterval(() => {
-      if (this.currentTrackData?.isPlaying) {
-        // Force an update by clearing the dedupe key
-        this.lastSentKey = null;
-        if (this.currentTrackData) {
-          // Update currentTime to now for accurate progress
-          const elapsed = Math.floor((Date.now() - this.lastUpdateTime) / 1000);
-          this.currentTrackData.currentTime = Math.min(
-            this.currentTrackData.currentTime + elapsed,
-            this.currentTrackData.duration
-          );
-          this.updatePresence(this.currentTrackData);
-        }
-      }
-    }, 30_000);
+    await this.stopPeriodicUpdates();
   }
 
   /**

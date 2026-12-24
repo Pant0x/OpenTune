@@ -2,6 +2,7 @@ import { Component, type ErrorInfo, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { RefreshIcon } from "@/ui/icons";
 import { logInternalError } from "../../internal/logging";
+import { setAppSetting } from "../../internal/appSettings";
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -43,6 +44,22 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
       stack: error.stack?.slice(0, 2000),
       componentStack: info.componentStack?.slice(0, 2000),
     });
+    /*
+     * Also keep the last crash durably. The in-app log is per session, so a report that
+     * arrives after a restart would otherwise lose the component stack that says which
+     * component actually threw.
+     */
+    const detail = {
+      at: Date.now(),
+      label: this.props.label,
+      message: error.message,
+      stack: error.stack?.slice(0, 4000),
+      componentStack: info.componentStack?.slice(0, 4000),
+    };
+    try {
+      localStorage.setItem("opentune:last-render-error", JSON.stringify(detail));
+    } catch {}
+    void setAppSetting("opentune:last-render-error", detail).catch(() => {});
   }
 
   /*

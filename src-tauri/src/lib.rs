@@ -1373,6 +1373,11 @@ pub(crate) fn append_log_line(args: fmt::Arguments<'_>) {
     let Some(file) = guard.as_mut() else {
         return;
     };
+    // A long-running session can produce a lot of lines; keep the file useful and bounded.
+    const MAX_LOG_BYTES: u64 = 8 * 1024 * 1024;
+    if file.metadata().map(|m| m.len() >= MAX_LOG_BYTES).unwrap_or(false) {
+        return;
+    }
     let _ = writeln!(file, "{args}");
 }
 
@@ -2164,6 +2169,10 @@ async fn download_and_install_github_update(
 #[tauri::command]
 fn frontend_log(level: String, context: String, payload: String) {
     eprintln!("[internal][frontend][{}] {} {}", level, context, payload);
+    append_log_line(format_args!(
+        "[internal][frontend][{}] {} {}",
+        level, context, payload
+    ));
 }
 
 fn youtube_keyring_entry() -> Result<keyring::Entry, CommandError> {
@@ -6347,6 +6356,8 @@ fn discord_rpc_update(
     show_timestamps: Option<bool>,
     button_label: Option<String>,
     button_url: Option<String>,
+    button2_label: Option<String>,
+    button2_url: Option<String>,
     client_id: Option<String>,
 ) -> Result<(), CommandError> {
     let data = discord_rpc::DiscordPresenceData {
@@ -6365,6 +6376,8 @@ fn discord_rpc_update(
         show_timestamps,
         button_label,
         button_url,
+        button2_label,
+        button2_url,
         client_id,
     };
 

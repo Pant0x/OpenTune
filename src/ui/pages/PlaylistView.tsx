@@ -8,8 +8,9 @@ import type { PlayerControllerActions } from "../../player/playerStore";
 import { markPlaylistPlayed } from "../../player/recentPlaylists";
 import { shuffleTracks } from "../../player/shuffleTracks";
 import { useTrackContextMenu } from "../components/TrackContextMenu";
-import { addLocalPlaylistPath, isLocalFilesOnlyPlaylist, isLocalPlaylist, isShareableTrack, notifyLocalPlaylistsChanged, setLocalPlaylistPrivacy } from "../../player/localPlaylists";
+import { addLocalPlaylistPath, getLocalPlaylistPublishBlockReason, isLocalFilesOnlyPlaylist, isLocalPlaylist, isShareableTrack, notifyLocalPlaylistsChanged, setLocalPlaylistPrivacy } from "../../player/localPlaylists";
 import { generatePlaylistShareLink, saveSharedPlaylistToLibrary } from "../../player/playlistShare";
+import { useAuthProfile } from "../../lib/authProfile";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { Tooltip } from "@/components/motion/tooltip";
 import { logInternalError, logInternalWarn } from "../../internal/logging";
@@ -29,7 +30,6 @@ import { useNowPlaying } from "../hooks/useNowPlaying";
 import { useKeyboardShortcuts } from "../settings/keyboardShortcuts";
 import { shouldStartPageSearch } from "./pageSearchKeyboard";
 import { collectTrackPages } from "./collectTrackPages";
-import { useArtistNavigation } from "../components/ArtistLinks";
 import { PlaylistArtworkModal } from "../components/PlaylistArtworkModal";
 import {
   getCustomPlaylistArtwork,
@@ -61,6 +61,7 @@ interface PlaylistViewProps {
   playerController: PlayerControllerActions;
   libraryController: LibraryController;
   onOpenPlaylist?: (playlist: Playlist) => void;
+  onOpenProfile?: () => void;
 }
 
 type PlaylistSort = "dateAdded" | "name" | "album";
@@ -245,6 +246,7 @@ function PlaylistDescription({
 
 function getInitialPlaylistPrivacy(playlist?: Playlist): "private" | "public" {
   if (!playlist?.id) return "private";
+  if (playlist.id.startsWith("community-playlist:")) return "public";
   if (playlist.privacy === "public" || playlist.privacy === "private") {
     return playlist.privacy;
   }
@@ -255,17 +257,18 @@ function getInitialPlaylistPrivacy(playlist?: Playlist): "private" | "public" {
   return "private";
 }
 
-export function PlaylistView({ playlist, playerController, libraryController, onOpenPlaylist }: PlaylistViewProps) {
+export function PlaylistView({ playlist, playerController, libraryController, onOpenPlaylist, onOpenProfile }: PlaylistViewProps) {
   const { openPlaylistPicker, openTrackMenu } = useTrackContextMenu();
   const { openPlaylistMenu } = usePlaylistContextMenu();
   const keyboardShortcuts = useKeyboardShortcuts();
-  const navigateArtist = useArtistNavigation();
 
   const [isShareCopied, setIsShareCopied] = useState(false);
   const [isSharing, setIsSharing] = useState(false);
   const [sharingStatus, setSharingStatus] = useState<string | null>(null);
+  const [privacyFeedback, setPrivacyFeedback] = useState<string | null>(null);
   const [isSavingToLibrary, setIsSavingToLibrary] = useState(false);
-  const isSharedPlaylistView = Boolean(playlist?.id?.startsWith("shared-playlist:"));
+  const isCommunityPlaylistView = Boolean(playlist?.id?.startsWith("community-playlist:"));
+  const isSharedPlaylistView = Boolean(playlist?.id?.startsWith("shared-playlist:")) || isCommunityPlaylistView;
   const pinnedIds = usePinnedPlaylistIds();
   const isPinnedToProfile = Boolean(
     playlist && pinnedIds.some((id) => id.replace(/^VL/, "") === playlist.id.replace(/^VL/, "")),
@@ -273,6 +276,27 @@ export function PlaylistView({ playlist, playerController, libraryController, on
   const [pinFeedback, setPinFeedback] = useState<string | null>(null);
 
   const [privacy, setPrivacy] = useState<"private" | "public">(() => getInitialPlaylistPrivacy(playlist));
+  const { profile: cloudProfile } = useAuthProfile();
+  const isPlaceholderOwner = (value: string) =>
+    !value || /^(custom playlist|local files|playlist|opentune user|you)$/i.test(value.trim());
+  // Who the playlist belongs to, for the header line: the real owner when known,
+  // otherwise the signed-in user's name (it is their own playlist).
+  const ownerLabel = useMemo(() => {
+    const raw = (playlist?.ownerUsername || playlist?.owner || "").trim();
+    if (!isPlaceholderOwner(raw)) return raw;
+    return cloudProfile?.username?.trim() || "You";
+  }, [playlist?.owner, playlist?.ownerUsername, cloudProfile?.username]);
+  // The avatar and the pressable profile only make sense when the owner is the signed-in
+  // user - a shared playlist's owner has no profile page in this app.
+  const isOwnerSelf = useMemo(() => {
+    const raw = (playlist?.owner ?? "").trim();
+    if (isPlaceholderOwner(raw)) return true;
+    if (playlist?.ownerUsername && cloudProfile?.username && playlist.ownerUsername === cloudProfile.username) {
+      return true;
+    }
+    return Boolean(cloudProfile?.username && raw === cloudProfile.username);
+  }, [playlist?.owner, playlist?.ownerUsername, cloudProfile?.username]);
+  const ownerAvatarUrl = isOwnerSelf ? cloudProfile?.avatarUrl : playlist?.ownerAvatarUrl;
   const [customArtworkOverride, setCustomArtworkOverride] = useState<string | null>(() =>
     playlist?.id ? getCustomPlaylistArtwork(playlist.id) : null
   );
@@ -286,7 +310,7 @@ export function PlaylistView({ playlist, playerController, libraryController, on
     setPrivacy(getInitialPlaylistPrivacy(playlist));
     setCustomArtworkOverride(playlist?.id ? getCustomPlaylistArtwork(playlist.id) : null);
     setCustomTracksArtworkOverride(playlist?.id ? getCustomPlaylistTracksArtwork(playlist.id) : null);
-    if (playlist?.id) {
+    if (playlist?.id && !playlist.id.startsWith("community-playlist:")) {
       void getAppSetting<string>(`opentune:playlist-privacy:${playlist.id}`).then((stored) => {
         if (stored === "public" || stored === "private") {
           setPrivacy(stored);
@@ -313,12 +337,24 @@ export function PlaylistView({ playlist, playerController, libraryController, on
   const handleTogglePrivacy = () => {
     if (!playlist) return;
     const next = privacy === "private" ? "public" : "private";
+    if (next === "public" && isLocalPlaylist(playlist)) {
+      const blockReason = getLocalPlaylistPublishBlockReason(playlist.id, tracks);
+      if (blockReason) {
+        setPrivacyFeedback(blockReason);
+        window.setTimeout(() => setPrivacyFeedback(null), 3500);
+        return;
+      }
+    }
     setPrivacy(next);
     const key = `opentune:playlist-privacy:${playlist.id}`;
     localStorage.setItem(key, next);
     void setAppSetting(key, next);
     if (playlist.id.startsWith("local-playlist:")) {
-      setLocalPlaylistPrivacy(playlist.id, next);
+      const applied = setLocalPlaylistPrivacy(playlist.id, next);
+      if (!applied) {
+        setPrivacy(privacy);
+        return;
+      }
       notifyLocalPlaylistsChanged();
     }
   };
@@ -359,7 +395,7 @@ export function PlaylistView({ playlist, playerController, libraryController, on
     setIsSharing(true);
     setSharingStatus(null);
     try {
-      const shareUrl = generatePlaylistShareLink({ ...playlist, privacy }, shareableTracks);
+      const shareUrl = generatePlaylistShareLink({ ...playlist, privacy }, shareableTracks, cloudProfile?.username);
       await navigator.clipboard.writeText(shareUrl);
       setIsShareCopied(true);
       setSharingStatus("Link copied!");
@@ -454,6 +490,10 @@ export function PlaylistView({ playlist, playerController, libraryController, on
   const isLikedSongs = Boolean(playlist && isLikedSongsId(playlist.id, playlist.kind));
   const isLocalPlaylistView = playlist ? isLocalPlaylist(playlist) : false;
   const canSharePlaylist = Boolean(playlist && !isLikedSongs && !isLocalFilesOnlyPlaylist(playlist, tracks));
+  const publishBlockReason = useMemo(() => {
+    if (!playlist || !isLocalPlaylist(playlist)) return null;
+    return getLocalPlaylistPublishBlockReason(playlist.id, tracks);
+  }, [playlist, tracks]);
   const canChangeArtwork = Boolean(
     !isLikedSongs && (isLocalPlaylistView || playlist?.isEditable !== false),
   );
@@ -971,46 +1011,77 @@ export function PlaylistView({ playlist, playerController, libraryController, on
           title={playlist.title}
           subtitle={
             <div className="flex flex-wrap items-center gap-2">
-              {playlist.owner && playlist.owner !== "Local files" && playlist.owner !== "Custom playlist" ? (
+              {isOwnerSelf && onOpenProfile ? (
                 <button
                   type="button"
-                  onClick={() => {
-                    if (navigateArtist && playlist.owner) {
-                      navigateArtist({ id: playlist.authorId || "", name: playlist.owner }, false);
-                    }
-                  }}
+                  onClick={onOpenProfile}
                   className="inline-flex items-center text-foreground hover:text-primary transition-colors cursor-pointer font-medium hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring rounded text-left"
+                  title="Open your profile"
                 >
-                  {playlist.owner}
+                  {ownerLabel}
                 </button>
               ) : (
-                <span className="font-medium text-foreground">{playlist.owner || "You"}</span>
+                <span className="font-medium text-foreground">{ownerLabel}</span>
               )}
               <span className="text-muted-foreground/50">•</span>
-              <Tooltip
-                content={
-                  privacy === "private"
-                    ? "Private playlist — only people with the link can open it. Click to make Public"
-                    : "Public playlist. Click to make Private"
-                }
-              >
-                <button
-                  type="button"
-                  onClick={handleTogglePrivacy}
-                  className={cn(
-                    "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold transition-all border cursor-pointer select-none",
+              {isCommunityPlaylistView ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/40 bg-primary/10 px-2.5 py-0.5 text-xs font-semibold text-primary select-none">
+                  <GlobeIcon size={12} className="shrink-0" />
+                  <span>Public</span>
+                </span>
+              ) : (
+                <Tooltip
+                  content={
                     privacy === "private"
-                      ? "border-white/10 bg-white/5 text-muted-foreground hover:text-foreground hover:bg-white/10"
-                      : "border-primary/40 bg-primary/10 text-primary hover:bg-primary/20",
-                  )}
+                      ? (publishBlockReason || "Private playlist — only people with the link can open it. Click to publish to Tuners Playlists")
+                      : "Published to Tuners Playlists. Click to make Private"
+                  }
                 >
-                  {privacy === "private" ? <LockIcon size={12} className="shrink-0" /> : <GlobeIcon size={12} className="shrink-0" />}
-                  <span>{privacy === "private" ? "Private" : "Public"}</span>
-                </button>
-              </Tooltip>
+                  <button
+                    type="button"
+                    onClick={handleTogglePrivacy}
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold transition-all border cursor-pointer select-none",
+                      privacy === "private"
+                        ? "border-white/10 bg-white/5 text-muted-foreground hover:text-foreground hover:bg-white/10"
+                        : "border-primary/40 bg-primary/10 text-primary hover:bg-primary/20",
+                    )}
+                  >
+                    {privacy === "private" ? <LockIcon size={12} className="shrink-0" /> : <GlobeIcon size={12} className="shrink-0" />}
+                    <span>{privacy === "private" ? "Private" : "Public"}</span>
+                  </button>
+                </Tooltip>
+              )}
             </div>
           }
-          meta={formatCollectionMeta(tracks, hasMoreTracks)}
+          meta={
+            <>
+              <span className="inline-flex items-center gap-1.5 align-middle">
+                {ownerAvatarUrl ? (
+                  <img
+                    src={ownerAvatarUrl}
+                    alt=""
+                    className="size-4 rounded-full object-cover"
+                    referrerPolicy="no-referrer"
+                  />
+                ) : null}
+                {isOwnerSelf && onOpenProfile ? (
+                  <button
+                    type="button"
+                    onClick={onOpenProfile}
+                    className="font-medium text-foreground hover:text-primary hover:underline transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring rounded"
+                    title="Open your profile"
+                  >
+                    {ownerLabel}
+                  </button>
+                ) : (
+                  <span className="font-medium text-foreground">{ownerLabel}</span>
+                )}
+              </span>
+              <span className="mx-1.5 text-muted-foreground/50">·</span>
+              {formatCollectionMeta(tracks, hasMoreTracks)}
+            </>
+          }
           artworkUrl={effectiveArtwork ?? (dynamicPlaylistArtworks.length > 0 ? dynamicPlaylistArtworks[0] : undefined)}
           artworkVariant="playlist"
           artworkSlot={isLikedSongs ? (
@@ -1063,37 +1134,11 @@ export function PlaylistView({ playlist, playerController, libraryController, on
                 </button>
               )}
 
-              <Tooltip
-                content={
-                  privacy === "private"
-                    ? "Playlist is Private (only accessible via shared link). Click to make Public"
-                    : "Playlist is Public. Click to make Private"
-                }
-              >
-                <button
-                  type="button"
-                  onClick={handleTogglePrivacy}
-                  aria-label={privacy === "private" ? "Make playlist public" : "Make playlist private"}
-                  className={cn(
-                    "flex items-center gap-1.5 rounded-full px-3.5 py-2.5 text-xs font-semibold transition-all border cursor-pointer select-none",
-                    privacy === "private"
-                      ? "border-border/40 bg-card text-muted-foreground hover:bg-muted hover:text-foreground"
-                      : "border-primary/40 bg-primary/10 text-primary hover:bg-primary/20",
-                  )}
-                >
-                  {privacy === "private" ? (
-                    <>
-                      <LockIcon size={14} className="shrink-0" />
-                      <span>Private</span>
-                    </>
-                  ) : (
-                    <>
-                      <GlobeIcon size={14} className="shrink-0" />
-                      <span>Public</span>
-                    </>
-                  )}
-                </button>
-              </Tooltip>
+              {privacyFeedback && (
+                <span className="max-w-56 text-xs font-medium text-muted-foreground" role="status">
+                  {privacyFeedback}
+                </span>
+              )}
 
               {!isSharedPlaylistView && playlist?.id !== "LM" && playlist?.id !== "VLLM" && playlist?.kind !== "liked-songs" && (
                 <Tooltip

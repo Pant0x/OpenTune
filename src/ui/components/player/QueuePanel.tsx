@@ -687,7 +687,7 @@ const EMPTY_QUEUE: Track[] = [];
  */
 function selectQueueSlice(session: PlayerSession | null) {
   return {
-    queue: session?.queue ?? EMPTY_QUEUE,
+    queue: Array.isArray(session?.queue) ? session.queue : EMPTY_QUEUE,
     queueIndex: session?.queueIndex ?? -1,
     manualQueueLength: session?.manualQueueLength ?? 0,
     stopAfterQueueIndex: session?.stopAfterQueueIndex ?? null,
@@ -699,12 +699,14 @@ function queueSliceEqual(
   a: ReturnType<typeof selectQueueSlice>,
   b: ReturnType<typeof selectQueueSlice>,
 ) {
-  return a.queueIndex === b.queueIndex
-    && a.manualQueueLength === b.manualQueueLength
-    && a.stopAfterQueueIndex === b.stopAfterQueueIndex
-    && a.queueWindowStart === b.queueWindowStart
-    && a.queue.length === b.queue.length
-    && a.queue.every((track, index) => track === b.queue[index]);
+  const aq = Array.isArray(a?.queue) ? a.queue : EMPTY_QUEUE;
+  const bq = Array.isArray(b?.queue) ? b.queue : EMPTY_QUEUE;
+  return a?.queueIndex === b?.queueIndex
+    && a?.manualQueueLength === b?.manualQueueLength
+    && a?.stopAfterQueueIndex === b?.stopAfterQueueIndex
+    && a?.queueWindowStart === b?.queueWindowStart
+    && aq.length === bq.length
+    && aq.every((track, index) => track === bq[index]);
 }
 
 /**
@@ -774,7 +776,8 @@ export function QueuePanel({ onClose, onOpenHistory, queueOnly = false }: QueueP
   dropTargetRef.current = dropTarget;
   const [isLightboxOpen, setIsLightboxOpen] = useState(false);
 
-  const collapsed = queueOnly ? false : useQueuePanelCollapsed();
+  const storedCollapsed = useQueuePanelCollapsed();
+  const collapsed = queueOnly ? false : storedCollapsed;
   const uiState = usePlayerUIState();
   const activeTab = queueOnly ? "queue" : (uiState.rightPanelTab ?? "nowplaying");
   const libraryState = useLibraryState();
@@ -1798,7 +1801,7 @@ export function QueuePanel({ onClose, onOpenHistory, queueOnly = false }: QueueP
                             <div key={i} className="flex items-center justify-between gap-2">
                               <button
                                 type="button"
-                                onClick={() => navigateArtist?.({ id: a.uri?.replace("spotify:artist:", "") || "", name: a.name }, false)}
+                                onClick={() => navigateArtist?.({ id: a.uri?.startsWith("spotify:") ? a.uri : "", name: a.name }, false)}
                                 className="font-semibold text-foreground truncate hover:underline text-left cursor-pointer"
                               >
                                 {a.name}
@@ -1860,18 +1863,27 @@ export function QueuePanel({ onClose, onOpenHistory, queueOnly = false }: QueueP
                         Written by
                       </span>
                       <div className="flex flex-col gap-0.5">
-                        {credits.writers.slice(0, 4).map((w, i) => (
-                          <div key={i} className="flex items-center justify-between gap-2">
-                            <button
-                              type="button"
-                              onClick={() => navigateArtist?.({ id: w.uri?.replace("spotify:artist:", "") || "", name: w.name }, false)}
-                              className="font-medium text-foreground truncate hover:underline text-left cursor-pointer"
-                            >
-                              {w.name}
-                            </button>
-                            <span className="text-[11px] text-muted-foreground shrink-0">{w.role || "Composer, Lyricist"}</span>
-                          </div>
-                        ))}
+                        {credits.writers.slice(0, 4).map((w, i) => {
+                          const mainMatch = credits?.artists?.find(
+                            (a) => a.name.trim().toLowerCase() === w.name.trim().toLowerCase(),
+                          );
+                          return (
+                            <div key={i} className="flex items-center justify-between gap-2">
+                              {mainMatch ? (
+                                <button
+                                  type="button"
+                                  onClick={() => navigateArtist?.({ id: mainMatch.uri?.startsWith("spotify:") ? mainMatch.uri : "", name: mainMatch.name }, false)}
+                                  className="font-medium text-foreground truncate hover:underline text-left cursor-pointer"
+                                >
+                                  {w.name}
+                                </button>
+                              ) : (
+                                <span className="font-medium text-foreground truncate text-left">{w.name}</span>
+                              )}
+                              <span className="text-[11px] text-muted-foreground shrink-0">{w.role || "Composer, Lyricist"}</span>
+                            </div>
+                          );
+                        })}
                       </div>
                     </div>
                   ) : null}
@@ -1883,21 +1895,77 @@ export function QueuePanel({ onClose, onOpenHistory, queueOnly = false }: QueueP
                         Produced by
                       </span>
                       <div className="flex flex-col gap-0.5">
-                        {credits.producers.slice(0, 4).map((p, i) => (
-                          <div key={i} className="flex items-center justify-between gap-2">
-                            <button
-                              type="button"
-                              onClick={() => navigateArtist?.({ id: p.uri?.replace("spotify:artist:", "") || "", name: p.name }, false)}
-                              className="font-medium text-foreground truncate hover:underline text-left cursor-pointer"
-                            >
-                              {p.name}
-                            </button>
-                            <span className="text-[11px] text-muted-foreground shrink-0">{p.role || "Producer"}</span>
-                          </div>
-                        ))}
+                        {credits.producers.slice(0, 4).map((p, i) => {
+                          const mainMatch = credits?.artists?.find(
+                            (a) => a.name.trim().toLowerCase() === p.name.trim().toLowerCase(),
+                          );
+                          return (
+                            <div key={i} className="flex items-center justify-between gap-2">
+                              {mainMatch ? (
+                                <button
+                                  type="button"
+                                  onClick={() => navigateArtist?.({ id: mainMatch.uri?.startsWith("spotify:") ? mainMatch.uri : "", name: mainMatch.name }, false)}
+                                  className="font-medium text-foreground truncate hover:underline text-left cursor-pointer"
+                                >
+                                  {p.name}
+                                </button>
+                              ) : (
+                                <span className="font-medium text-foreground truncate text-left">{p.name}</span>
+                              )}
+                              <span className="text-[11px] text-muted-foreground shrink-0">{p.role || "Producer"}</span>
+                            </div>
+                          );
+                        })}
                       </div>
                     </div>
                   ) : null}
+                </div>
+              </div>
+
+              {/* Track details Card (Spotify-style) */}
+              <div className="relative shrink-0 overflow-hidden rounded-2xl bg-card border border-border/40 p-4 flex flex-col gap-2.5 shadow-md">
+                <span className="text-xs font-bold uppercase tracking-wider text-foreground">
+                  Track details
+                </span>
+                <div className="flex flex-col gap-1.5 text-xs">
+                  {currentTrack.album && (
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-muted-foreground">Album</span>
+                      <span className="font-medium text-foreground text-right truncate">{currentTrack.album}</span>
+                    </div>
+                  )}
+                  {(currentTrack.releaseDate || currentTrack.year) && (
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-muted-foreground">Released</span>
+                      <span className="font-medium text-foreground text-right">{currentTrack.releaseDate || currentTrack.year}</span>
+                    </div>
+                  )}
+                  {currentTrack.durationSec ? (
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-muted-foreground">Duration</span>
+                      <span className="font-medium text-foreground text-right tabular-nums">
+                        {Math.floor(currentTrack.durationSec / 60)}:{String(Math.floor(currentTrack.durationSec % 60)).padStart(2, "0")}
+                      </span>
+                    </div>
+                  ) : null}
+                  {credits?.label && (
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-muted-foreground">Label</span>
+                      <span className="font-medium text-foreground text-right truncate">{credits.label}</span>
+                    </div>
+                  )}
+                  {credits?.releaseDate && (
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-muted-foreground">Release date</span>
+                      <span className="font-medium text-foreground text-right">{credits.releaseDate}</span>
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-muted-foreground">Source</span>
+                    <span className="font-medium text-foreground text-right">
+                      {currentTrack.source === "youtube" ? "YouTube Music" : currentTrack.source === "soundcloud" ? "SoundCloud" : currentTrack.source === "local" ? "Local file" : "Spotify"}
+                    </span>
+                  </div>
                 </div>
               </div>
 
@@ -2224,7 +2292,7 @@ export function QueuePanel({ onClose, onOpenHistory, queueOnly = false }: QueueP
                   >
                     <button
                       type="button"
-                      onClick={() => void playerController.loadTrack(track)}
+                      onClick={() => void playerController.playTrackById(track.id, recentlyPlayed, true)}
                       className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer focus-visible:outline-none"
                     >
                       <div className="relative size-9 shrink-0 overflow-hidden rounded-lg bg-black/40">

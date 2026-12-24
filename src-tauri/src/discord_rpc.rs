@@ -39,6 +39,13 @@ const RECONNECT_DELAY_MS: u64 = 5_000;
 /// Maximum number of consecutive reconnection attempts before giving up.
 const MAX_RECONNECT_ATTEMPTS: u32 = 10;
 
+fn now_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct DiscordPresenceData {
     pub title: String,
@@ -56,6 +63,8 @@ pub struct DiscordPresenceData {
     pub show_timestamps: Option<bool>,
     pub button_label: Option<String>,
     pub button_url: Option<String>,
+    pub button2_label: Option<String>,
+    pub button2_url: Option<String>,
     pub client_id: Option<String>,
 }
 
@@ -65,6 +74,7 @@ pub struct DiscordRpcManager {
     active_client_id: Arc<Mutex<String>>,
     reconnect_attempts: Arc<Mutex<u32>>,
     last_presence: Arc<Mutex<Option<DiscordPresenceData>>>,
+    paused_at: Arc<Mutex<Option<u64>>>,
     refresh_task_handle: Arc<Mutex<Option<std::thread::JoinHandle<()>>>>,
     shutdown: Arc<Mutex<bool>>,
 }
@@ -77,6 +87,7 @@ impl DiscordRpcManager {
             active_client_id: Arc::new(Mutex::new(get_default_discord_client_id())),
             reconnect_attempts: Arc::new(Mutex::new(0)),
             last_presence: Arc::new(Mutex::new(None)),
+            paused_at: Arc::new(Mutex::new(None)),
             refresh_task_handle: Arc::new(Mutex::new(None)),
             shutdown: Arc::new(Mutex::new(false)),
         }
@@ -128,7 +139,22 @@ impl DiscordRpcManager {
     pub fn update_presence(&self, data: DiscordPresenceData) -> Result<(), String> {
         // If not playing, hide activity completely (exactly like Spotify)
         if !data.is_playing {
-            return self.clear_presence();
+            // Keep the latest position so resuming (and any seek made while paused) starts
+            // from where playback actually is instead of the last playing snapshot.
+            if let Ok(mut last) = self.last_presence.lock() {
+                *last = Some(data.clone());
+            }
+            if let Ok(mut paused) = self.paused_at.lock() {
+                if paused.is_none() {
+                    *paused = Some(
+                        SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_millis() as u64,
+                    );
+                }
+            }
+            return self.clear_presence_keep_last();
         }
 
         // Store the latest presence for reconnection/retry purposes
@@ -240,16 +266,20 @@ impl DiscordRpcManager {
             });
         }
 
-        if let (Some(label), Some(url)) = (data.button_label.as_deref(), data.button_url.as_deref()) {
-            let clean_label = label.trim();
-            if !clean_label.is_empty() && url.starts_with("https://") {
-                activity["buttons"] = json!([
-                    {
-                        "label": clean_label,
-                        "url": url,
-                    }
-                ]);
+        let mut buttons: Vec<serde_json::Value> = Vec::new();
+        for (label, url) in [
+            (data.button_label.as_deref(), data.button_url.as_deref()),
+            (data.button2_label.as_deref(), data.button2_url.as_deref()),
+        ] {
+            if let (Some(label), Some(url)) = (label, url) {
+                let clean_label = label.trim();
+                if !clean_label.is_empty() && url.starts_with("https://") && buttons.len() < 2 {
+                    buttons.push(json!({ "label": clean_label, "url": url }));
+                }
             }
+        }
+        if !buttons.is_empty() {
+            activity["buttons"] = json!(buttons);
         }
 
         let payload = json!({
@@ -276,32 +306,18 @@ impl DiscordRpcManager {
 
     /// Clear presence (show idle)
     pub fn clear_presence(&self) -> Result<(), String> {
-        if !*self.connected.lock().map_err(|e| e.to_string())? {
-            return Ok(());
+        self.clear_presence_keep_last()?;
+        if let Ok(mut last) = self.last_presence.lock() {
+            *last = None;
         }
-
-        let mut client_lock = self.client.lock().map_err(|e| e.to_string())?;
-        let client = client_lock
-            .as_mut()
-            .ok_or("Discord client not initialized")?;
-
-        if let Err(e) = client.clear_activity() {
-            eprintln!("[Discord RPC] Failed to clear activity: {}", e);
-            *client_lock = None;
-            if let Ok(mut connected) = self.connected.lock() {
-                *connected = false;
-            }
+        if let Ok(mut paused) = self.paused_at.lock() {
+            *paused = None;
         }
-
-        // Clear stored presence
-        let mut last = self.last_presence.lock().map_err(|e| e.to_string())?;
-        *last = None;
-
         Ok(())
     }
 
-    /// Pause presence - clears activity so it disappears like Spotify, but keeps last_presence for resume
-    pub fn pause_presence(&self) -> Result<(), String> {
+    /// Clears the visible activity but keeps `last_presence` for a later resume.
+    fn clear_presence_keep_last(&self) -> Result<(), String> {
         if !*self.connected.lock().map_err(|e| e.to_string())? {
             return Ok(());
         }
@@ -322,15 +338,34 @@ impl DiscordRpcManager {
         Ok(())
     }
 
-    /// Resume presence - restores timestamps for progress bar
+    /// Pause presence - clears activity so it disappears like Spotify, but keeps last_presence for resume
+    pub fn pause_presence(&self) -> Result<(), String> {
+        if let Ok(mut paused) = self.paused_at.lock() {
+            if paused.is_none() {
+                *paused = Some(now_millis());
+            }
+        }
+        self.clear_presence_keep_last()
+    }
+
+    /// Resume presence - restores the activity with the elapsed pause added to the position,
+    /// so Discord's progress bar continues from where playback actually is.
     pub fn resume_presence(&self) -> Result<(), String> {
         let last = {
             let last_lock = self.last_presence.lock().map_err(|e| e.to_string())?;
             last_lock.clone()
         };
+        let paused_for_secs = {
+            let mut paused = self.paused_at.lock().map_err(|e| e.to_string())?;
+            paused.take().map(|at| now_millis().saturating_sub(at) / 1000).unwrap_or(0)
+        };
 
         if let Some(mut data) = last {
             data.is_playing = true;
+            if paused_for_secs > 0 {
+                let target = data.current_time.saturating_add(paused_for_secs);
+                data.current_time = if data.duration > 0 { target.min(data.duration) } else { target };
+            }
             self.update_presence(data)
         } else {
             Ok(())
@@ -413,6 +448,7 @@ impl DiscordRpcManager {
                                 active_client_id: active_client_id.clone(),
                                 reconnect_attempts: reconnect_attempts.clone(),
                                 last_presence: last_presence.clone(),
+                                paused_at: Arc::new(Mutex::new(None)),
                                 refresh_task_handle: Arc::new(Mutex::new(None)),
                                 shutdown: shutdown.clone(),
                             };

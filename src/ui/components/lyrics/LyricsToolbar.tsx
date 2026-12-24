@@ -109,7 +109,7 @@ export function LyricsToolbar({
 }: LyricsToolbarProps) {
   const providers: LyricsAlternative[] = lyrics?.alternatives && lyrics.alternatives.length > 0
     ? lyrics.alternatives
-    : lyrics && lyrics.lines.length > 0
+    : lyrics && (lyrics.lines?.length ?? 0) > 0
       ? [
           {
             sourceId: lyrics.sourceId || "auto",

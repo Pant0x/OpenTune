@@ -27,6 +27,8 @@ export interface SharedPlaylistPayload {
   artworkUrl?: string;
   covers?: string[];
   privacy?: "public" | "private";
+  /** Display name of the playlist's creator, shown by the recipient. */
+  owner?: string;
   tracks: SharedTrackItem[];
 }
 
@@ -65,7 +67,7 @@ function base64ToUtf8(str: string): string {
  * Works seamlessly whether the playlist is local, created from scratch,
  * converted from Spotify, or sourced from YouTube Music.
  */
-export function generatePlaylistShareLink(playlist: Playlist, tracks?: Track[]): string {
+export function generatePlaylistShareLink(playlist: Playlist, tracks?: Track[], ownerName?: string): string {
   // If it's a native YouTube Music playlist and has no custom local tracks
   const isPureYouTube = (playlist.id.startsWith("VL") || playlist.id.startsWith("PL"))
     && !isLocalPlaylist(playlist);
@@ -89,6 +91,8 @@ export function generatePlaylistShareLink(playlist: Playlist, tracks?: Track[]):
     name: playlist.title,
     description: playlist.description,
     privacy: playlist.privacy,
+    owner: ownerName?.trim()
+      || (playlist.owner && !/^(custom playlist|local files|playlist|shared with you|opentune user|you)$/i.test(playlist.owner) ? playlist.owner : undefined),
     artworkUrl: playlist.artworkUrl && !playlist.artworkUrl.startsWith("local-") ? playlist.artworkUrl : undefined,
     covers: covers.length > 0 ? covers : undefined,
     tracks: resolvedTracks.map((t) => ({
@@ -201,7 +205,7 @@ export function registerSharedPlaylist(payload: SharedPlaylistPayload): Playlist
     title: payload.name,
     description: payload.description,
     artworkUrl: payload.artworkUrl ?? payload.covers?.[0],
-    owner: "Shared with you",
+    owner: payload.owner || "Shared with you",
     isEditable: false,
     kind: "playlist",
     privacy: payload.privacy ?? "private",

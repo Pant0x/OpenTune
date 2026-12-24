@@ -113,14 +113,18 @@ export function TrackArtwork({
   const isEmbeddedArtwork = Boolean(artworkUrl?.startsWith(LOCAL_ARTWORK_PREFIX));
   const isLocalImage = Boolean(artworkUrl?.startsWith(LOCAL_IMAGE_PREFIX));
   const isLocalArtwork = isEmbeddedArtwork || isLocalImage;
+  // Inline data: URLs (generated covers, mosaics) are already the bytes - there is
+  // nothing to resolve or proxy, and the proxy path cannot fetch them at all.
+  const isInlineDataUrl = Boolean(artworkUrl?.startsWith("data:"));
   const artworkCandidates = useMemo(() => {
     if (!artworkUrl?.trim()) return [];
+    if (isInlineDataUrl) return [artworkUrl];
     const cached = cacheKey ? getResolvedArtworkUrl(cacheKey) : undefined;
     if (cached) return [cached];
     // preferProxy does not touch this ladder — it stays a live fallback even while the proxy
     // races it below. Only truly local artwork (no URL to walk at all) skips it.
     return isLocalArtwork ? [] : getArtworkUrlCandidates(artworkUrl, effectiveSize);
-  }, [artworkUrl, cacheKey, isLocalArtwork, effectiveSize]);
+  }, [artworkUrl, cacheKey, isLocalArtwork, effectiveSize, isInlineDataUrl]);
   const [artworkIndex, setArtworkIndex] = useState(0);
   const [retryCount, setRetryCount] = useState(0);
   const [proxiedArtworkUrl, setProxiedArtworkUrl] = useState<string | null>(null);
@@ -182,7 +186,7 @@ export function TrackArtwork({
   }, [baseArtworkUrl]);
 
   useEffect(() => {
-    if (!artworkUrl || !cacheKey || proxiedArtworkUrl) return;
+    if (!artworkUrl || !cacheKey || proxiedArtworkUrl || isInlineDataUrl) return;
     /*
      * Ordinarily waits for the direct ladder to be exhausted — starting a proxy fetch nothing
      * may end up needing is wasted work for the common cover that resolves directly. preferProxy
@@ -271,6 +275,7 @@ export function TrackArtwork({
     cacheKey,
     isLocalArtwork,
     isLocalImage,
+    isInlineDataUrl,
     preferProxy,
     sizeBucket,
     proxiedArtworkUrl,

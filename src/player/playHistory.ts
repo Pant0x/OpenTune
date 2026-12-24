@@ -46,16 +46,25 @@ function normalize(parsed: unknown): PlayHistoryEntry[] | null {
     && (entry as PlayHistoryEntry).playedAt >= cutoff
     && Boolean((entry as PlayHistoryEntry).track?.id),
   );
-  // Deduplicate by track.id and normalized title/artist, keeping only the most recent entry
+  // Deduplicate by track.id and normalized title/artist, keeping only the most recent entry.
+  // Entries can come from older builds or remote sync, so the track shape is normalized here:
+  // a non-array `artists` or missing strings have crashed list rows downstream.
   const seenIds = new Set<string>();
   const seenKeys = new Set<string>();
   const deduplicated: PlayHistoryEntry[] = [];
   for (const entry of valid) {
-    const key = getTrackFingerprint(entry.track);
-    if (!seenIds.has(entry.track.id) && (!key || !seenKeys.has(key))) {
-      seenIds.add(entry.track.id);
+    const track: Track = {
+      ...entry.track,
+      title: typeof entry.track.title === "string" ? entry.track.title : "",
+      artist: typeof entry.track.artist === "string" ? entry.track.artist : "",
+      artists: Array.isArray(entry.track.artists) ? entry.track.artists : undefined,
+    };
+    const normalizedEntry: PlayHistoryEntry = { ...entry, track };
+    const key = getTrackFingerprint(track);
+    if (!seenIds.has(track.id) && (!key || !seenKeys.has(key))) {
+      seenIds.add(track.id);
       if (key) seenKeys.add(key);
-      deduplicated.push(entry);
+      deduplicated.push(normalizedEntry);
     }
   }
   return deduplicated;

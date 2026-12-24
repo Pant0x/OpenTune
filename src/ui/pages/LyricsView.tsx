@@ -47,9 +47,8 @@ import { SpotifyService } from "../../services/SpotifyService";
 import { getVideoArtworkFallback } from "../../datasource/youtube/artwork";
 import { setLyricsOffsetExact, useLyricsOffset } from "../settings/lyricsOffset";
 import { useLyricsFontScale } from "../settings/lyricsFontScale";
-import { TRANSLATION_OFF, useLyricsTranslationLang } from "../settings/lyricsTranslation";
+import { useLyricsTranslationLang } from "../settings/lyricsTranslation";
 import { useLyricsDuetMode, useLyricsAdlibsMode } from "../settings/lyricsEnhancements";
-import { translateLines } from "../../datasource/translate";
 import { LinerLyricsCanvas } from "../components/lyrics/LinerLyricsCanvas";
 import { LyricsToolbar } from "../components/lyrics/LyricsToolbar";
 import {
@@ -298,24 +297,8 @@ export function LyricsView({ onClose }: LyricsViewProps) {
   }, [isSynced, offset, lyrics]);
 
   useEffect(() => {
+    // Lyrics translation removed — always display original lyrics cleanly.
     setTranslations(null);
-    if (translationLang === TRANSLATION_OFF || !hasLines || !track) return;
-
-    let cancelled = false;
-    void translateLines(lines.map((line) => line.text), translationLang, track.id)
-      .then((result) => {
-        if (!cancelled) setTranslations(result);
-      })
-      .catch((error) => {
-        logInternalWarn("LyricsView translation failed", {
-          trackId: track.id,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      });
-
-    return () => {
-      cancelled = true;
-    };
   }, [lyrics, translationLang, track?.id]);
 
   const handleSelectProvider = useCallback((alt: LyricsAlternative) => {
@@ -360,16 +343,16 @@ export function LyricsView({ onClose }: LyricsViewProps) {
   const renderPlaybackControls = () => {
     if (!track) return null;
     return (
-      <div className="w-full max-w-[380px] mt-5 flex flex-col gap-2.5">
+      <div className="w-full max-w-[460px] mt-6 flex flex-col gap-3.5">
         {/* Track Title, Explicit badge, Artist avatar + name, Love / Download / Add to Playlist */}
         <div className="flex items-center justify-between gap-3 mb-1">
           <div className="flex min-w-0 flex-col text-left gap-1">
             <span
-              className="truncate text-lg font-bold text-white tracking-tight leading-tight"
+              className="truncate text-2xl font-bold text-white tracking-tight leading-tight"
             >
               {track.title}
             </span>
-            <div className="flex items-center gap-1.5 min-w-0 text-sm text-white/75">
+            <div className="flex items-center gap-1.5 min-w-0 text-base text-white/75">
               {track.isExplicit && (
                 <span
                   className="inline-flex size-4 shrink-0 items-center justify-center rounded-[3px] bg-white/85 text-[10px] font-bold leading-none text-black"
@@ -395,7 +378,7 @@ export function LyricsView({ onClose }: LyricsViewProps) {
               <button
                 type="button"
                 className={cn(
-                  "group/like flex size-8 shrink-0 items-center justify-center rounded-full transition-all cursor-pointer",
+                  "group/like flex size-10 shrink-0 items-center justify-center rounded-full transition-all cursor-pointer",
                   "hover:scale-110 active:scale-95 disabled:pointer-events-none disabled:opacity-50",
                   isLiked ? "text-primary" : "text-white/60 hover:text-white hover:bg-white/10",
                 )}
@@ -405,12 +388,12 @@ export function LyricsView({ onClose }: LyricsViewProps) {
                 aria-label={isLiked ? "Remove from Liked Songs" : "Save to Liked Songs"}
               >
                 {isLiked ? (
-                  <span className="relative grid size-[18px] place-items-center">
-                    <HeartActiveIcon size={18} className="absolute group-hover/like:opacity-0" />
-                    <HeartBrokenIcon size={18} className="absolute opacity-0 group-hover/like:opacity-100" />
+                  <span className="relative grid size-5 place-items-center">
+                    <HeartActiveIcon size={22} className="absolute group-hover/like:opacity-0" />
+                    <HeartBrokenIcon size={22} className="absolute opacity-0 group-hover/like:opacity-100" />
                   </span>
                 ) : (
-                  <HeartIcon size={18} />
+                  <HeartIcon size={22} />
                 )}
               </button>
             )}
@@ -418,11 +401,11 @@ export function LyricsView({ onClose }: LyricsViewProps) {
             <button
               type="button"
               onClick={() => openPlaylistPicker(track)}
-              className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-white/12 hover:bg-white/22 text-white/85 hover:text-white transition-all hover:scale-105 active:scale-95 cursor-pointer"
+              className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-white/12 hover:bg-white/22 text-white/85 hover:text-white transition-all hover:scale-105 active:scale-95 cursor-pointer"
               title="Add to playlist"
               aria-label="Add to playlist"
             >
-              <PlusIcon size={16} />
+              <PlusIcon size={20} />
             </button>
           </div>
         </div>
@@ -438,47 +421,47 @@ export function LyricsView({ onClose }: LyricsViewProps) {
             type="button"
             onClick={() => playerController.toggleShuffle()}
             className={cn(
-              "flex size-9 items-center justify-center rounded-full transition-colors cursor-pointer",
+              "flex size-11 items-center justify-center rounded-full transition-colors cursor-pointer",
               isShuffled ? "text-primary hover:text-primary" : "text-white/60 hover:text-white hover:bg-white/10",
             )}
             aria-label={isShuffled ? "Turn off shuffle" : "Shuffle"}
             title={isShuffled ? "Shuffle is on" : "Shuffle"}
           >
-            {isShuffled ? <ShuffleActiveIcon size={18} /> : <ShuffleIcon size={18} />}
+            {isShuffled ? <ShuffleActiveIcon size={22} /> : <ShuffleIcon size={22} />}
           </button>
 
           <button
             type="button"
             onClick={() => void playerController.skipToPrevious()}
-            className="flex size-9 items-center justify-center rounded-full text-white/80 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
+            className="flex size-11 items-center justify-center rounded-full text-white/80 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
             aria-label="Previous track"
           >
-            <SkipPreviousIcon size={21} />
+            <SkipPreviousIcon size={26} />
           </button>
 
           <button
             type="button"
             onClick={() => void playerController.togglePlayPause()}
-            className="flex size-10 items-center justify-center rounded-full bg-white text-black shadow-lg hover:scale-105 active:scale-95 transition-transform cursor-pointer"
+            className="flex size-14 items-center justify-center rounded-full bg-white text-black shadow-lg hover:scale-105 active:scale-95 transition-transform cursor-pointer"
             aria-label={isPlaying ? "Pause" : "Play"}
           >
-            {isPlaying ? <PauseActiveIcon size={19} fill="currentColor" /> : <PlayActiveIcon size={19} fill="currentColor" className="ml-0.5" />}
+            {isPlaying ? <PauseActiveIcon size={26} fill="currentColor" /> : <PlayActiveIcon size={26} fill="currentColor" className="ml-0.5" />}
           </button>
 
           <button
             type="button"
             onClick={() => void playerController.skipToNext()}
-            className="flex size-9 items-center justify-center rounded-full text-white/80 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
+            className="flex size-11 items-center justify-center rounded-full text-white/80 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
             aria-label="Next track"
           >
-            <SkipNextIcon size={21} />
+            <SkipNextIcon size={26} />
           </button>
 
           <button
             type="button"
             onClick={() => playerController.cyclePlaybackOrderMode()}
             className={cn(
-              "flex size-9 items-center justify-center rounded-full transition-colors cursor-pointer",
+              "flex size-11 items-center justify-center rounded-full transition-colors cursor-pointer",
               isRepeatActive ? "text-primary hover:text-primary" : "text-white/60 hover:text-white hover:bg-white/10",
             )}
             aria-label={
@@ -489,11 +472,11 @@ export function LyricsView({ onClose }: LyricsViewProps) {
             }
           >
             {repeatMode === "repeat-one" ? (
-              <RepeatOneActiveIcon size={18} />
+              <RepeatOneActiveIcon size={22} />
             ) : repeatMode === "repeat-all" ? (
-              <RepeatActiveIcon size={18} />
+              <RepeatActiveIcon size={22} />
             ) : (
-              <RepeatIcon size={18} />
+              <RepeatIcon size={22} />
             )}
           </button>
         </div>
@@ -630,13 +613,13 @@ export function LyricsView({ onClose }: LyricsViewProps) {
           <div className="relative min-h-0 flex-1 flex flex-col items-center justify-center p-6 sm:p-10 select-none">
             <div className="flex flex-col items-center justify-center max-w-sm sm:max-w-md w-full">
               <div
-                className="relative size-64 sm:size-72 md:size-80 lg:size-[380px] rounded-2xl overflow-hidden shadow-2xl bg-card shrink-0"
+                className="relative size-72 sm:size-80 md:size-96 lg:size-[440px] rounded-2xl overflow-hidden shadow-2xl bg-card shrink-0"
               >
                 <TrackArtwork
                   artworkUrl={effectiveArtworkUrl}
-                  size={420}
+                  size={480}
                   className="size-full object-cover"
-                  iconSize={64}
+                  iconSize={72}
                   loading="eager"
                 />
               </div>
@@ -658,13 +641,13 @@ export function LyricsView({ onClose }: LyricsViewProps) {
               {showPlaybackCard && (
                 <div className="lg:col-span-5 flex flex-col items-center justify-center">
                   <div
-                    className="relative size-64 sm:size-72 md:size-80 lg:size-[360px] xl:size-[380px] rounded-2xl overflow-hidden shadow-2xl bg-card"
+                    className="relative size-72 sm:size-80 md:size-96 lg:size-[400px] xl:size-[440px] rounded-2xl overflow-hidden shadow-2xl bg-card"
                   >
                     <TrackArtwork
                       artworkUrl={effectiveArtworkUrl}
-                      size={420}
+                      size={480}
                       className="size-full object-cover"
-                      iconSize={64}
+                      iconSize={72}
                       loading="eager"
                     />
                   </div>
@@ -763,15 +746,15 @@ function FullscreenVolumeSlider() {
       : VolumeLoudIcon;
 
   return (
-    <div className="mx-auto mt-2 flex w-60 max-w-full items-center justify-center gap-2 text-white/65">
+    <div className="mx-auto mt-3 flex w-80 max-w-full items-center justify-center gap-2.5 text-white/65">
       <button
         type="button"
         onClick={() => void playerController.toggleMute()}
-        className="flex size-5 shrink-0 items-center justify-center rounded-full text-white/70 hover:text-white transition-colors cursor-pointer"
+        className="flex size-6 shrink-0 items-center justify-center rounded-full text-white/70 hover:text-white transition-colors cursor-pointer"
         aria-label={playerState.muted ? "Unmute" : "Mute"}
         title={playerState.muted ? `Unmute (${percent}%)` : `Mute (${percent}%)`}
       >
-        <VolumeGlyph size={14} />
+        <VolumeGlyph size={17} />
       </button>
       <input
         type="range"
@@ -783,7 +766,7 @@ function FullscreenVolumeSlider() {
           const next = Math.min(1, Math.max(0, Number(e.target.value) / 100));
           void playerController.setVolume(next);
         }}
-        className="h-1 flex-1 cursor-pointer appearance-none rounded-full bg-white/20 focus-visible:outline-none [&::-webkit-slider-runnable-track]:h-1 [&::-webkit-slider-runnable-track]:rounded-full [&::-webkit-slider-runnable-track]:bg-[linear-gradient(to_right,#ffffff_var(--vol-progress),rgba(255,255,255,0.22)_var(--vol-progress))] [&::-webkit-slider-thumb]:size-2.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:-mt-[3px]"
+        className="h-2 flex-1 cursor-pointer appearance-none rounded-full bg-white/20 focus-visible:outline-none [&::-webkit-slider-runnable-track]:h-2 [&::-webkit-slider-runnable-track]:rounded-full [&::-webkit-slider-runnable-track]:bg-[linear-gradient(to_right,#ffffff_var(--vol-progress),rgba(255,255,255,0.22)_var(--vol-progress))] [&::-webkit-slider-thumb]:size-3.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:-mt-[3px]"
         style={{ "--vol-progress": `${percent}%` } as React.CSSProperties}
         aria-label={`Volume (${percent}%)`}
       />
@@ -887,13 +870,13 @@ function FullscreenScrubber({
           setCurrentPlaybackTime(t);
           void playerController.seekTo(t);
         }}
-        className="h-1 w-full cursor-pointer appearance-none rounded-full bg-white/20 focus-visible:outline-none transition-all [&::-webkit-slider-runnable-track]:h-1 [&::-webkit-slider-runnable-track]:rounded-full [&::-webkit-slider-runnable-track]:bg-[linear-gradient(to_right,#ffffff_var(--slider-progress),rgba(255,255,255,0.22)_var(--slider-progress))] [&::-webkit-slider-thumb]:size-3 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:-mt-1 [&::-webkit-slider-thumb]:shadow-[0_0_10px_rgba(255,255,255,0.85)]"
+        className="h-2 w-full cursor-pointer appearance-none rounded-full bg-white/20 focus-visible:outline-none transition-all [&::-webkit-slider-runnable-track]:h-2 [&::-webkit-slider-runnable-track]:rounded-full [&::-webkit-slider-runnable-track]:bg-[linear-gradient(to_right,#ffffff_var(--slider-progress),rgba(255,255,255,0.22)_var(--slider-progress))] [&::-webkit-slider-thumb]:size-4 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:-mt-1 [&::-webkit-slider-thumb]:shadow-[0_0_10px_rgba(255,255,255,0.85)]"
         style={{
           "--slider-progress": `${totalDurationSec > 0 ? Math.min(100, (currentPlaybackTime / totalDurationSec) * 100) : 0}%`,
         } as React.CSSProperties}
         aria-label="Seek track"
       />
-      <div className="flex items-center justify-between text-[11px] text-white/55 tabular-nums font-medium -mt-1">
+      <div className="flex items-center justify-between text-xs text-white/55 tabular-nums font-medium -mt-1">
         <span>{formatMinutesSeconds(currentPlaybackTime)}</span>
         <span>{totalDurationSec > 0 ? formatMinutesSeconds(totalDurationSec) : "--:--"}</span>
       </div>

@@ -210,9 +210,159 @@ export async function importPlaylistFile(): Promise<ImportedPlaylist | null> {
   }
 }
 
+async function fetchSpotifyPage(url: string): Promise<string | null> {
+  try {
+    const response = await tauriFetch(url, {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        "Accept-Language": "en-US,en;q=0.9",
+        Accept: "text/html,application/xhtml+xml",
+      },
+    });
+    if (!response.ok) return null;
+    return await response.text();
+  } catch {
+    return null;
+  }
+}
+
+function extractSpotifyAccessToken(html: string): string | null {
+  const patterns = [
+    /"accessToken":"([^"]+)"/,
+    /"access_token":"([^"]+)"/,
+    /accessToken&quot;:&quot;([^&"]+)/,
+  ];
+  for (const p of patterns) {
+    const m = html.match(p);
+    if (m?.[1]) return m[1];
+  }
+  return null;
+}
+
+function parseSpotifyDurationMs(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value > 1000 ? Math.round(value / 1000) : Math.round(value);
+  }
+  return undefined;
+}
+
+function spotifyTrackFromRaw(t: any, fallbackId: string): Track | null {
+  const trackTitle = t?.title || t?.name;
+  if (!trackTitle) return null;
+  const trackArtists =
+    (Array.isArray(t?.artists) ? t.artists : [])
+      .map((a: any) => (typeof a === "string" ? a : a?.name))
+      .filter(Boolean)
+      .join(", ") || t?.subtitle || t?.artists?.[0]?.name || "Unknown artist";
+  const durationSec =
+    parseSpotifyDurationMs(t?.duration) ??
+    parseSpotifyDurationMs(t?.duration_ms) ??
+    parseSpotifyDurationMs(t?.durationMs) ??
+    parseSpotifyDurationMs(t?.track?.duration_ms);
+  const rawTrackUri = t?.uri || t?.id || t?.track?.uri || t?.track?.id || fallbackId;
+  const cleanTrackId = String(rawTrackUri).replace(/^spotify:track:/, "").replace(/^spotify:/, "");
+  const parsedArtists = Array.isArray(t?.artists) && t.artists.length > 0
+    ? t.artists.map((a: any) => ({ id: typeof a === "object" ? (a.id ?? "") : "", name: typeof a === "string" ? a : (a?.name ?? "") }))
+    : trackArtists.split(/,\s*|\s*&\s*|\s+feat\.?\s+|\s+ft\.?\s+/i).map((name: string) => name.trim()).filter(Boolean).map((name: string) => ({ id: "", name }));
+  return {
+    id: `spotify:track:${cleanTrackId}`,
+    source: "spotify",
+    title: String(trackTitle),
+    artist: String(trackArtists),
+    album: t?.album?.name || undefined,
+    durationSec,
+    // Never fall back to the playlist artwork here: stamping it on every track is what made
+    // whole playlists show one identical cover instead of each song's own artwork.
+    artworkUrl: t?.album?.images?.[0]?.url || t?.coverArt?.sources?.[0]?.url,
+    artists: parsedArtists,
+  };
+}
+
+const SPOTIFY_PATHFINDER_URL = "https://api-partner.spotify.com/pathfinder/v1/query";
+const SPOTIFY_FETCH_PLAYLIST_HASH = "5c94045b048151be305a86df3e5c339309cbe07082e2f7975dbf14b055b06e6b";
+
+/**
+ * Reads a public Spotify playlist through the web player's GraphQL endpoint.
+ * Unlike the anonymous Web API (shared quota, often 429), this returns every
+ * track, paginated 100 at a time. Private playlists answer NotFound and fall
+ * back to the embed / Web API paths.
+ */
+async function fetchSpotifyPlaylistViaPathfinder(
+  id: string,
+  accessToken: string,
+): Promise<{ rawTracks: any[]; total?: number; title?: string; artworkUrl?: string } | null> {
+  const collected: any[] = [];
+  let offset = 0;
+  let total: number | undefined;
+  let title: string | undefined;
+  let artworkUrl: string | undefined;
+
+  while (offset < 10000) {
+    const url = new URL(SPOTIFY_PATHFINDER_URL);
+    url.searchParams.set("operationName", "fetchPlaylist");
+    url.searchParams.set(
+      "variables",
+      JSON.stringify({
+        uri: `spotify:playlist:${id}`,
+        offset,
+        limit: 100,
+        enableWatchFeedEntrypoint: false,
+        includeEpisodeContentRatingsV2: false,
+      }),
+    );
+    url.searchParams.set(
+      "extensions",
+      JSON.stringify({ persistedQuery: { version: 1, sha256Hash: SPOTIFY_FETCH_PLAYLIST_HASH } }),
+    );
+    const res = await tauriFetch(url.toString(), {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        Accept: "application/json",
+        "app-platform": "WebPlayer",
+      },
+    });
+    if (!res.ok) break;
+    const json = await res.json() as any;
+    const playlist = json?.data?.playlistV2;
+    if (playlist?.__typename !== "Playlist") break;
+    title = title ?? playlist.name;
+    if (!artworkUrl) {
+      const coverSources: any[] = playlist.images?.items?.[0]?.sources ?? [];
+      artworkUrl = [...coverSources].sort((a, b) => (b?.width ?? 0) - (a?.width ?? 0))[0]?.url;
+    }
+    if (typeof playlist.content?.totalCount === "number") total = playlist.content.totalCount;
+    const items: any[] = Array.isArray(playlist.content?.items) ? playlist.content.items : [];
+    if (items.length === 0) break;
+    for (const entry of items) {
+      const item = entry?.itemV2?.data;
+      if (!item) continue;
+      const artists = (item.artists?.items ?? [])
+        .map((a: any) => ({ id: "", name: a?.profile?.name ?? a?.name ?? "" }))
+        .filter((a: any) => a.name);
+      const coverSources: any[] = item.albumOfTrack?.coverArt?.sources ?? [];
+      const sortedCovers = [...coverSources].sort((a, b) => (b?.width ?? 0) - (a?.width ?? 0));
+      collected.push({
+        name: item.name,
+        uri: item.uri,
+        duration_ms: item.trackDuration?.totalMilliseconds ?? item.duration?.totalMilliseconds,
+        artists,
+        album: {
+          name: item.albumOfTrack?.name,
+          images: sortedCovers.map((s) => ({ url: s?.url })),
+        },
+      });
+    }
+    offset += items.length;
+    if (total !== undefined && offset >= total) break;
+  }
+
+  return collected.length > 0 ? { rawTracks: collected, total, title, artworkUrl } : null;
+}
+
 /**
  * Imports a Spotify playlist or album by public URL without requiring login.
- * Parses the public embed widget metadata and tracks directly.
+ * Uses full page + embed parsing and, when available, the anonymous web API token
+ * exposed by Spotify's public page to fetch all tracks.
  */
 export async function importSpotifyPlaylist(spotifyUrl: string): Promise<ImportedPlaylist | null> {
   const cleanUrl = spotifyUrl.trim();
@@ -234,107 +384,155 @@ export async function importSpotifyPlaylist(spotifyUrl: string): Promise<Importe
 
   const type = playlistMatch ? "playlist" : albumMatch ? "album" : "track";
   const id = (playlistMatch ? playlistMatch[1] : albumMatch ? albumMatch[1] : trackMatch![1]).split("?")[0];
+  const pageUrl = `https://open.spotify.com/${type}/${id}`;
   const embedUrl = `https://open.spotify.com/embed/${type}/${id}`;
 
-  let html: string;
-  try {
-    const response = await tauriFetch(embedUrl, {
-      headers: {
-        "User-Agent":
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-      },
-    });
-    if (!response.ok) {
-      throw new Error(`Spotify embed returned ${response.status}`);
-    }
-    html = await response.text();
-  } catch (error) {
-    logInternalWarn("importSpotifyPlaylist fetch error", { error: String(error), embedUrl });
+  const [pageHtml, embedHtml] = await Promise.all([fetchSpotifyPage(pageUrl), fetchSpotifyPage(embedUrl)]);
+  const html = embedHtml || pageHtml || "";
+  if (!html) {
     throw new Error("Unable to connect to Spotify. Please check the playlist URL or your connection.");
   }
 
   let title = "Spotify Playlist";
   let artworkUrl: string | undefined;
   const tracks: Track[] = [];
+  let totalTracks: number | undefined;
+  // The playlist page's meta description carries the true total ("173 songs")
+  // even when Spotify only exposes the first 100 tracks publicly.
+  if (pageHtml) {
+    const desc = extractMeta(pageHtml, "og:description") || extractMeta(pageHtml, "description");
+    const countMatch = desc?.match(/([\d,]+)\s+songs?/i);
+    if (countMatch) totalTracks = Number(countMatch[1].replace(/,/g, ""));
+  }
 
-  // Try extracting from __NEXT_DATA__ if available
-  const nextDataMatch = html.match(/<script\s+id="__NEXT_DATA__"\s+type="application\/json">([\s\S]*?)<\/script>/i);
-  if (nextDataMatch && nextDataMatch[1]) {
+  // Best-effort: use the anonymous web token exposed by Spotify's track embed page
+  // (playlist pages are client-rendered and no longer include it). The Web API can
+  // return the full playlist; when Spotify rate-limits anonymous tokens we keep the
+  // embed tracklist and report exactly what was exposed.
+  let accessToken = extractSpotifyAccessToken(pageHtml || "") || extractSpotifyAccessToken(embedHtml || "");
+  if (!accessToken) {
+    const tokenHtml = await fetchSpotifyPage("https://open.spotify.com/embed/track/4uLU6hMCjMI75M1A2tKUQC");
+    if (tokenHtml) accessToken = extractSpotifyAccessToken(tokenHtml);
+  }
+
+  // Public playlists: web player GraphQL returns every track (no shared quota).
+  if (accessToken && type === "playlist") {
     try {
-      const nextData = JSON.parse(nextDataMatch[1]);
-      const entity = nextData.props?.pageProps?.state?.data?.entity;
-      if (entity) {
-        title = entity.name || entity.title || title;
-
-        // Choose the highest-resolution image from visualIdentity or coverArt
-        const visualImages: Array<{ url?: string; maxWidth?: number; maxHeight?: number }> =
-          Array.isArray(entity.visualIdentity?.image) ? entity.visualIdentity.image : [];
-        if (visualImages.length > 0) {
-          const sorted = [...visualImages].sort((a, b) => (b.maxWidth ?? 0) - (a.maxWidth ?? 0));
-          if (sorted[0]?.url) artworkUrl = sorted[0].url;
-        }
-        if (!artworkUrl) {
-          artworkUrl = entity.coverArt?.sources?.[0]?.url || entity.images?.[0]?.url;
-        }
-
-        const rawList = entity.trackList || entity.tracks;
-        const trackList = Array.isArray(rawList)
-          ? rawList
-          : type === "track" && (entity.title || entity.name)
-            ? [entity]
-            : [];
-
-        for (let i = 0; i < trackList.length; i++) {
-          const t = trackList[i];
-          const trackTitle = t.title || t.name;
-          if (!trackTitle) continue;
-
-          const trackArtists =
-            (Array.isArray(t.artists) ? t.artists : [])
-              .map((a: any) => (typeof a === "string" ? a : a?.name))
-              .filter(Boolean)
-              .join(", ") ||
-            t.subtitle ||
-            "Unknown artist";
-
-          const durationSec =
-            typeof t.duration === "number"
-              ? Math.round(t.duration / 1000)
-              : typeof t.durationMs === "number"
-                ? Math.round(t.durationMs / 1000)
-                : undefined;
-
-          const rawTrackUri = t.uri || t.id || `${id}_${i}`;
-          const cleanTrackId = String(rawTrackUri).replace(/^spotify:track:/, "").replace(/^spotify:/, "");
-
-          const parsedArtists = Array.isArray(t.artists) && t.artists.length > 0
-            ? t.artists.map((a: any) => ({
-                id: typeof a === "object" ? a.id ?? "" : "",
-                name: typeof a === "string" ? a : a?.name ?? "",
-              }))
-            : trackArtists
-                .split(/,\s*|\s*&\s*|\s+feat\.?\s+|\s+ft\.?\s+/i)
-                .map((name: string) => name.trim())
-                .filter(Boolean)
-                .map((name: string) => ({ id: "", name }));
-
-          tracks.push({
-            id: `spotify:track:${cleanTrackId}`,
-            source: "spotify",
-            title: trackTitle,
-            artist: trackArtists,
-            album: title,
-            durationSec,
-            artworkUrl,
-            artists: parsedArtists,
-          });
+      const viaPathfinder = await fetchSpotifyPlaylistViaPathfinder(id, accessToken);
+      if (viaPathfinder) {
+        if (viaPathfinder.total) totalTracks = viaPathfinder.total;
+        if (viaPathfinder.title) title = viaPathfinder.title;
+        if (!artworkUrl && viaPathfinder.artworkUrl) artworkUrl = viaPathfinder.artworkUrl;
+        for (let i = 0; i < viaPathfinder.rawTracks.length; i++) {
+          const tr = spotifyTrackFromRaw(viaPathfinder.rawTracks[i], `${id}_${i}`);
+          if (tr) tracks.push(tr);
         }
       }
-    } catch {
-      // Fallback to HTML DOM parsing
+    } catch (err) {
+      logInternalWarn("importSpotifyPlaylist pathfinder fetch failed", { error: String(err), id });
     }
   }
 
+  // Anonymous Web API: can read playlists the GraphQL endpoint refuses (e.g. private
+  // ones), but shares a tiny quota - retry the same page on 429 instead of giving up
+  // after the first 100 tracks.
+  if (accessToken && (type === "playlist" || type === "album") && (type === "album" || tracks.length === 0)) {
+    try {
+      const collected: any[] = [];
+      let offset = 0;
+      const limit = 100;
+      while (offset < 5000) {
+        const apiUrl = type === "playlist"
+          ? `https://api.spotify.com/v1/playlists/${id}/tracks?limit=${limit}&offset=${offset}&market=US`
+          : `https://api.spotify.com/v1/albums/${id}/tracks?limit=${limit}&offset=${offset}&market=US`;
+        const headers = { Authorization: `Bearer ${accessToken}`, Accept: "application/json" };
+        let res = await tauriFetch(apiUrl, { headers });
+        for (let attempt = 0; !res.ok && res.status === 429 && attempt < 3; attempt++) {
+          await new Promise((resolve) => setTimeout(resolve, 1200 * (attempt + 1)));
+          res = await tauriFetch(apiUrl, { headers });
+        }
+        if (!res.ok) break;
+        const data = await res.json() as any;
+        if (typeof data?.total === "number") totalTracks = data.total;
+        const items = Array.isArray(data?.items) ? data.items : [];
+        if (items.length === 0) break;
+        for (const item of items) {
+          const t = type === "playlist" ? (item?.track ?? item) : item;
+          if (t && (t.name || t.title)) collected.push(t);
+        }
+        offset += items.length;
+        if (items.length < limit) break;
+        if (typeof data?.total === "number" && offset >= data.total) break;
+      }
+      if (collected.length > 0) {
+        try {
+          const metaUrl = type === "playlist"
+            ? `https://api.spotify.com/v1/playlists/${id}?fields=name,images`
+            : `https://api.spotify.com/v1/albums/${id}?fields=name,images,artists`;
+          const metaRes = await tauriFetch(metaUrl, { headers: { Authorization: `Bearer ${accessToken}`, Accept: "application/json" } });
+          if (metaRes.ok) {
+            const meta = await metaRes.json() as any;
+            title = meta?.name || title;
+            artworkUrl = meta?.images?.[0]?.url || artworkUrl;
+          }
+        } catch {}
+        for (let i = 0; i < collected.length; i++) {
+          const raw = collected[i];
+          const tr = spotifyTrackFromRaw(raw, `${id}_${i}`);
+          if (tr) {
+            if (!tr.artworkUrl) tr.artworkUrl = raw?.album?.images?.[0]?.url || artworkUrl;
+            if (!tr.album && raw?.album?.name) tr.album = raw.album.name;
+            tracks.push(tr);
+          }
+        }
+      }
+    } catch (err) {
+      logInternalWarn("importSpotifyPlaylist web api fallback failed", { error: String(err), id, type });
+    }
+  }
+
+  // Fallback: extract from __NEXT_DATA__ in full page, then embed page.
+  const tryNextData = (sourceHtml: string | null) => {
+    if (!sourceHtml) return;
+    const nextDataMatch = sourceHtml.match(/<script\s+id="__NEXT_DATA__"\s+type="application\/json">([\s\S]*?)<\/script>/i);
+    if (!nextDataMatch?.[1]) return;
+    try {
+      const nextData = JSON.parse(nextDataMatch[1]);
+      const entity = nextData.props?.pageProps?.state?.data?.entity;
+      if (!entity) return;
+      title = entity.name || entity.title || title;
+      const visualImages: Array<{ url?: string; maxWidth?: number; maxHeight?: number }> =
+        Array.isArray(entity.visualIdentity?.image) ? entity.visualIdentity.image : [];
+      if (visualImages.length > 0) {
+        const sorted = [...visualImages].sort((a, b) => (b.maxWidth ?? 0) - (a.maxWidth ?? 0));
+        if (sorted[0]?.url) artworkUrl = sorted[0].url;
+      }
+      if (!artworkUrl) {
+        artworkUrl = entity.coverArt?.sources?.[0]?.url || entity.images?.[0]?.url;
+      }
+      if (typeof entity.totalTracks === "number") totalTracks = entity.totalTracks;
+      if (typeof entity.trackCount === "number") totalTracks = totalTracks ?? entity.trackCount;
+      const rawList = entity.trackList || entity.tracks;
+      const trackList = Array.isArray(rawList)
+        ? rawList
+        : type === "track" && (entity.title || entity.name)
+          ? [entity]
+          : [];
+      const parsedTracks: Track[] = [];
+      for (let i = 0; i < trackList.length; i++) {
+        const tr = spotifyTrackFromRaw(trackList[i], `${id}_${i}`);
+        if (tr) parsedTracks.push(tr);
+      }
+      if (parsedTracks.length > tracks.length) {
+        tracks.splice(0, tracks.length, ...parsedTracks);
+      }
+    } catch {}
+  };
+
+  // Always read metadata (title/artwork/total) from the page + embed JSON; tracks are only
+  // replaced when the embed exposes more than we already have.
+  tryNextData(pageHtml);
+  tryNextData(embedHtml);
   // Fallback / standard HTML parsing
   if (tracks.length === 0) {
     const parser = new DOMParser();
@@ -407,7 +605,7 @@ export async function importSpotifyPlaylist(spotifyUrl: string): Promise<Importe
     hasArtwork: Boolean(artworkUrl),
   });
 
-  return { title, tracks, artworkUrl };
+  return { title, tracks, artworkUrl, ...(totalTracks ? { totalTracks } : {}) } as ImportedPlaylist & { totalTracks?: number };
 }
 
 /**

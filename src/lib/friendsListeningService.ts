@@ -101,7 +101,7 @@ class FriendsListeningService {
 
   constructor() {
     if (typeof window !== "undefined") {
-      this.initRealtime();
+      this.syncRealtimeWithSettings();
       this.initPlayerSubscription();
       window.addEventListener("opentune:user-status:changed", () => {
         void this.broadcastCurrentPresence();
@@ -109,8 +109,37 @@ class FriendsListeningService {
     }
   }
 
+  /**
+   * The presence socket is the only long-lived connection this service owns. Keep it in
+   * step with the feature toggle instead of holding it open for the whole app lifetime:
+   * when listening activity is turned off we drop the channel entirely, and turning it
+   * back on reconnects. Sharing being off only untracks our own presence; the channel
+   * stays so friends are still visible.
+   */
+  private syncRealtimeWithSettings() {
+    if (!this.settings.enabled) {
+      this.teardownRealtime();
+      return;
+    }
+    this.initRealtime();
+  }
+
+  private teardownRealtime() {
+    const channel = this.realtimeChannel;
+    this.realtimeChannel = null;
+    this.peerFriends = new Map();
+    if (!channel) return;
+    try {
+      void channel.untrack()?.catch?.(() => {});
+    } catch {}
+    try {
+      void supabase?.removeChannel(channel)?.catch?.(() => {});
+    } catch {}
+    window.dispatchEvent(new Event(ACTIVITY_CHANGED_EVENT));
+  }
+
   private initRealtime() {
-    if (!supabase) return;
+    if (!supabase || this.realtimeChannel) return;
 
     try {
       this.realtimeChannel = supabase.channel("opentune-presence-room", {
@@ -144,8 +173,23 @@ class FriendsListeningService {
             }
           }
 
+          const previousPeers = this.peerFriends;
+          const changed =
+            newPeers.size !== previousPeers.size
+            || [...newPeers].some(([id, peer]) => {
+              const old = previousPeers.get(id);
+              return (
+                !old
+                || old.track?.id !== peer.track?.id
+                || old.isPlaying !== peer.isPlaying
+                || old.status !== peer.status
+                || old.timestamp !== peer.timestamp
+              );
+            });
           this.peerFriends = newPeers;
-          window.dispatchEvent(new Event(ACTIVITY_CHANGED_EVENT));
+          // Presence sync fires on every join/leave in the room; only real changes should
+          // re-render every consumer of the activity list.
+          if (changed) window.dispatchEvent(new Event(ACTIVITY_CHANGED_EVENT));
         })
         .subscribe(async (status: string) => {
           if (status === "SUBSCRIBED") {
@@ -223,6 +267,7 @@ class FriendsListeningService {
   public setSettings(patch: Partial<ListeningSettings>) {
     this.settings = { ...this.settings, ...patch };
     saveStoredSettings(this.settings);
+    this.syncRealtimeWithSettings();
     void this.broadcastCurrentPresence();
   }
 

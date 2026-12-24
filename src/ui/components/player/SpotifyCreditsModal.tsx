@@ -129,9 +129,9 @@ export function SpotifyCreditsModal({
     });
   }, [rawProducers, splitArtists]);
 
+  // Only fetch Spotify artist avatars for main performers (writers/producers should NOT lookup random profiles)
   useEffect(() => {
-    const allPeople = [...splitArtists, ...splitWriters, ...splitProducers];
-    const missing = allPeople.filter(
+    const missing = splitArtists.filter(
       (p) => !p.avatarUrl && !extraAvatars[p.name.trim().toLowerCase()],
     );
     if (missing.length === 0) return;
@@ -148,14 +148,16 @@ export function SpotifyCreditsModal({
     return () => {
       active = false;
     };
-  }, [splitArtists, splitWriters, splitProducers, extraAvatars]);
+  }, [splitArtists, extraAvatars]);
 
   if (!isOpen) return null;
 
   const handleOpenArtist = (person: { name: string; uri?: string }) => {
     onClose();
-    const artistId = person.uri?.replace("spotify:artist:", "") || "";
-    navigateArtist?.({ id: artistId, name: person.name }, false);
+    // ArtistView understands `spotify:artist:<id>`, but a bare Spotify id looks like a
+    // YouTube channel id and resolves to a different artist. With no uri, search by name.
+    const uri = person.uri?.trim() ?? "";
+    navigateArtist?.({ id: uri.startsWith("spotify:") ? uri : "", name: person.name }, false);
   };
 
   const handleToggleFollowPerson = (artist: { name: string; uri?: string }, isFirst: boolean) => {
@@ -294,12 +296,18 @@ export function SpotifyCreditsModal({
 
                 <div className="flex flex-col gap-1.5">
                   {splitWriters.map((w, i) => {
-                    const avatar = getAvatarFor(w.name, w.avatarUrl);
+                    const matchedMainArtist = splitArtists.find(
+                      (a) => a.name.trim().toLowerCase() === w.name.trim().toLowerCase(),
+                    );
+                    const avatar = matchedMainArtist ? getAvatarFor(w.name, w.avatarUrl) : undefined;
                     return (
                       <div
                         key={w.name + i}
-                        onClick={() => handleOpenArtist(w)}
-                        className="flex items-center justify-between gap-3 p-2 rounded-xl hover:bg-muted transition-colors cursor-pointer group"
+                        onClick={matchedMainArtist ? () => handleOpenArtist(matchedMainArtist) : undefined}
+                        className={cn(
+                          "flex items-center justify-between gap-3 p-2 rounded-xl transition-colors",
+                          matchedMainArtist && "hover:bg-muted cursor-pointer group",
+                        )}
                       >
                         <div className="flex items-center gap-3 min-w-0">
                           {avatar ? (
@@ -309,13 +317,13 @@ export function SpotifyCreditsModal({
                               className="size-10 rounded-full object-cover ring-1 ring-border shrink-0 group-hover:ring-foreground/30 transition-all"
                             />
                           ) : (
-                            <div className="size-10 rounded-full bg-muted flex items-center justify-center font-bold text-sm shrink-0 text-muted-foreground group-hover:bg-muted/80 transition-all">
+                            <div className="size-10 rounded-full bg-muted flex items-center justify-center font-bold text-sm shrink-0 text-muted-foreground">
                               {w.name[0]?.toUpperCase() || "W"}
                             </div>
                           )}
 
                           <div className="flex flex-col min-w-0">
-                            <span className="text-sm font-bold text-foreground truncate group-hover:underline">
+                            <span className={cn("text-sm font-bold text-foreground truncate", matchedMainArtist && "group-hover:underline")}>
                               {w.name}
                             </span>
                             <span className="text-xs text-muted-foreground font-medium">
@@ -338,12 +346,18 @@ export function SpotifyCreditsModal({
 
                   <div className="flex flex-col gap-1.5">
                     {splitProducers.map((p, i) => {
-                      const avatar = getAvatarFor(p.name, p.avatarUrl);
+                      const matchedMainArtist = splitArtists.find(
+                        (a) => a.name.trim().toLowerCase() === p.name.trim().toLowerCase(),
+                      );
+                      const avatar = matchedMainArtist ? getAvatarFor(p.name, p.avatarUrl) : undefined;
                       return (
                         <div
                           key={p.name + i}
-                          onClick={() => handleOpenArtist(p)}
-                          className="flex items-center justify-between gap-3 p-2 rounded-xl hover:bg-muted transition-colors cursor-pointer group"
+                          onClick={matchedMainArtist ? () => handleOpenArtist(matchedMainArtist) : undefined}
+                          className={cn(
+                            "flex items-center justify-between gap-3 p-2 rounded-xl transition-colors",
+                            matchedMainArtist && "hover:bg-muted cursor-pointer group",
+                          )}
                         >
                           <div className="flex items-center gap-3 min-w-0">
                             {avatar ? (
@@ -353,13 +367,13 @@ export function SpotifyCreditsModal({
                                 className="size-10 rounded-full object-cover ring-1 ring-border shrink-0 group-hover:ring-foreground/30 transition-all"
                               />
                             ) : (
-                              <div className="size-10 rounded-full bg-muted flex items-center justify-center font-bold text-sm shrink-0 text-muted-foreground group-hover:bg-muted/80 transition-all">
+                              <div className="size-10 rounded-full bg-muted flex items-center justify-center font-bold text-sm shrink-0 text-muted-foreground">
                                 {p.name[0]?.toUpperCase() || "P"}
                               </div>
                             )}
 
                             <div className="flex flex-col min-w-0">
-                              <span className="text-sm font-bold text-foreground truncate group-hover:underline">
+                              <span className={cn("text-sm font-bold text-foreground truncate", matchedMainArtist && "group-hover:underline")}>
                                 {p.name}
                               </span>
                               <span className="text-xs text-muted-foreground font-medium">
@@ -370,6 +384,33 @@ export function SpotifyCreditsModal({
                         </div>
                       );
                     })}
+                  </div>
+                </div>
+              )}
+
+              {/* 4. Release metadata */ }
+              {(credits?.label || credits?.releaseDate) && (
+                <div className="flex flex-col gap-2 border-t border-border/40 pt-4">
+                  <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                    Release
+                  </span>
+                  <div className="flex flex-col gap-1.5 text-sm">
+                    {credits?.label && (
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="text-muted-foreground">Label</span>
+                        <span className="font-medium text-foreground text-right">{credits.label}</span>
+                      </div>
+                    )}
+                    {credits?.releaseDate && (
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="text-muted-foreground">Released</span>
+                        <span className="font-medium text-foreground text-right">{credits.releaseDate}</span>
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-muted-foreground">Opened from</span>
+                      <span className="font-medium text-foreground text-right">{track.source === "youtube" ? "YouTube Music" : track.source === "soundcloud" ? "SoundCloud" : track.source === "local" ? "Local file" : "Spotify"}</span>
+                    </div>
                   </div>
                 </div>
               )}

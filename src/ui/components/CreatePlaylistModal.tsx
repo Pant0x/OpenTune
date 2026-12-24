@@ -24,6 +24,8 @@ import {
   localPlaylistToPlaylist,
   writeLocalPlaylists,
   getLocalPlaylists,
+  readLocalPlaylistTracks,
+  writeLocalPlaylistTracks,
 } from "../../player/localPlaylists";
 import { setCustomPlaylistArtwork } from "../../player/playlistArtwork";
 import { isGuestRestricted, promptAccountSignIn } from "../../lib/guestMode";
@@ -33,6 +35,58 @@ import { matchSpotifyTracksToYouTube } from "../../services/SpotifyToYouTubeMatc
 
 const AUDIO_EXTENSIONS = ["mp3", "flac", "m4a", "ogg", "opus", "wav", "aac", "wma"];
 const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
+
+/**
+ * Spotify-style auto cover: a 2x2 mosaic of the first four track artworks,
+ * returned as a data URL. Falls back to null when images cannot be drawn
+ * (e.g. CORS-blocked hosts) so the caller can keep the playlist artwork.
+ */
+async function buildMosaicCover(urls: Array<string | undefined>): Promise<string | null> {
+  const usable = urls.filter((u): u is string => Boolean(u && /^https?:/i.test(u))).slice(0, 4);
+  if (usable.length === 0) return null;
+  try {
+    const size = 512;
+    const half = size / 2;
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    const images = await Promise.all(
+      usable.map(
+        (url) =>
+          new Promise<HTMLImageElement | null>((resolve) => {
+            const img = new Image();
+            img.crossOrigin = "anonymous";
+            img.onload = () => resolve(img);
+            img.onerror = () => resolve(null);
+            img.src = url;
+            window.setTimeout(() => resolve(null), 8000);
+          }),
+      ),
+    );
+    if (images.every((img) => !img)) return null;
+    // Dark base, then each tile: the artwork when it loaded, a subtle gradient when not.
+    ctx.fillStyle = "#18181b";
+    ctx.fillRect(0, 0, size, size);
+    images.forEach((img, index) => {
+      const x = (index % 2) * half;
+      const y = Math.floor(index / 2) * half;
+      if (img) {
+        ctx.drawImage(img, x, y, half, half);
+        return;
+      }
+      const grad = ctx.createLinearGradient(x, y, x + half, y + half);
+      grad.addColorStop(0, "#27272a");
+      grad.addColorStop(1, "#0f0f10");
+      ctx.fillStyle = grad;
+      ctx.fillRect(x, y, half, half);
+    });
+    return canvas.toDataURL("image/jpeg", 0.85);
+  } catch {
+    return null;
+  }
+}
 
 type CreatorMode = "local" | "existing" | "link";
 type ExistingFilter = "all" | "liked" | "downloaded" | "history";
@@ -55,7 +109,8 @@ export function CreatePlaylistModal({
   const [name, setName] = useState("");
   const [mode, setMode] = useState<CreatorMode>("local");
   const [coverPath, setCoverPath] = useState<string | null>(null);
-  const [applyCoverToTracks, setApplyCoverToTracks] = useState(true);
+  const [coverRemoteUrl, setCoverRemoteUrl] = useState<string | null>(null);
+  const [applyCoverToTracks, setApplyCoverToTracks] = useState(false);
   const [localPaths, setLocalPaths] = useState<string[]>([]);
 
   const [existingFilter, setExistingFilter] = useState<ExistingFilter>("all");
@@ -82,7 +137,8 @@ export function CreatePlaylistModal({
     setName("");
     setMode("local");
     setCoverPath(null);
-    setApplyCoverToTracks(true);
+    setCoverRemoteUrl(null);
+    setApplyCoverToTracks(false);
     setLocalPaths([]);
     setExistingFilter("all");
     setSearchQuery("");
@@ -191,9 +247,45 @@ export function CreatePlaylistModal({
     onlineResults,
   ]);
 
+  const coverCandidates = useMemo(() => {
+    const urls: string[] = [];
+    const push = (v?: string | null) => {
+      const u = String(v ?? "").trim();
+      if (!u) return;
+      if (!urls.includes(u)) urls.push(u);
+    };
+    // The auto mosaic (or chosen cover) first.
+    if (coverRemoteUrl && /^data:/i.test(coverRemoteUrl)) push(coverRemoteUrl);
+    // Playlist/import cover first.
+    push(linkResult?.artworkUrl);
+    // Then a few preset covers (not song thumbnails).
+    const presets = [
+      "data:image/svg+xml;utf8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#7c3aed"/><stop offset="100%" stop-color="#2563eb"/></linearGradient></defs><rect width="512" height="512" fill="url(#g)"/><circle cx="350" cy="160" r="90" fill="rgba(255,255,255,.12)"/><circle cx="140" cy="380" r="140" fill="rgba(255,255,255,.08)"/></svg>'),
+      "data:image/svg+xml;utf8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#0f766e"/><stop offset="100%" stop-color="#06b6d4"/></linearGradient></defs><rect width="512" height="512" fill="url(#g)"/><path d="M0 340 C120 280 180 420 300 360 C390 315 430 360 512 320 L512 512 L0 512 Z" fill="rgba(255,255,255,.12)"/></svg>'),
+      "data:image/svg+xml;utf8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#dc2626"/><stop offset="100%" stop-color="#f97316"/></linearGradient></defs><rect width="512" height="512" fill="url(#g)"/><circle cx="256" cy="256" r="150" fill="none" stroke="rgba(255,255,255,.18)" stroke-width="28"/></svg>'),
+      "data:image/svg+xml;utf8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#111827"/><stop offset="100%" stop-color="#374151"/></linearGradient></defs><rect width="512" height="512" fill="url(#g)"/><text x="256" y="285" font-size="180" text-anchor="middle" fill="rgba(255,255,255,.9)" font-family="Arial, Helvetica, sans-serif">♪</text></svg>'),
+      "data:image/svg+xml;utf8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#1d4ed8"/><stop offset="100%" stop-color="#a855f7"/></linearGradient></defs><rect width="512" height="512" fill="url(#g)"/><rect x="96" y="96" width="320" height="320" rx="48" fill="rgba(255,255,255,.10)"/></svg>'),
+      "data:image/svg+xml;utf8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#059669"/><stop offset="100%" stop-color="#84cc16"/></linearGradient></defs><rect width="512" height="512" fill="url(#g)"/><path d="M128 320 L208 220 L272 290 L340 180 L404 320 Z" fill="rgba(255,255,255,.16)"/></svg>'),
+    ];
+    for (const p of presets) push(p);
+    // Also add the first 4 track artworks from the link result as preview options.
+    if (linkResult?.tracks) {
+      for (let i = 0; i < Math.min(4, linkResult.tracks.length); i++) {
+        const artwork = linkResult.tracks[i]?.artworkUrl;
+        if (artwork && /^https?:/i.test(artwork)) {
+          // Avoid duplicates.
+          if (!urls.includes(artwork)) urls.push(artwork);
+        }
+      }
+    }
+    return urls.slice(0, 12);
+  }, [linkResult, coverRemoteUrl]);
+
   if (!isOpen) return null;
 
-  const coverPreviewUrl = coverPath ? `${LOCAL_IMAGE_PREFIX}${coverPath}` : (linkResult?.artworkUrl ?? undefined);
+  const coverPreviewUrl = coverPath
+    ? `${LOCAL_IMAGE_PREFIX}${coverPath}`
+    : (coverRemoteUrl ?? linkResult?.artworkUrl ?? undefined);
   const selectedTrackList = Object.values(selectedTracks);
 
   const handlePickCover = async () => {
@@ -205,6 +297,7 @@ export function CreatePlaylistModal({
       });
       if (typeof selected === "string" && selected.trim()) {
         setCoverPath(selected);
+        setCoverRemoteUrl(null);
       }
     } catch (err) {
       console.error("Failed to pick playlist cover:", err);
@@ -279,6 +372,7 @@ export function CreatePlaylistModal({
       let importedArtwork: string | undefined;
       let importedTracks: Track[] = [];
       let unmatched: string[] = [];
+      let sourceTotal: number | undefined;
 
       if (source === "youtube") {
         setLinkStatus("Reading YouTube playlist...");
@@ -313,19 +407,21 @@ export function CreatePlaylistModal({
         if (cancelImportRef.current) throw new Error("Import cancelled.");
         importedTitle = imported.title;
         importedArtwork = imported.artworkUrl;
-        const rawTracks = imported.tracks.slice(0, 500);
+        sourceTotal = (imported as any).totalTracks;
+        const rawTracks = imported.tracks;
 
         // If tracks already look like YouTube ids, keep them. Otherwise match by title/artist.
         const needsMatch = rawTracks.some((t) => !t.id || !/^[A-Za-z0-9_-]{11}$/.test(t.id));
         if (needsMatch) {
-          setLinkStatus(`Matching ${rawTracks.length} tracks on OpenTune...`);
+          setLinkStatus(`Found ${rawTracks.length} tracks. Matching to OpenTune...`);
           const { matchedTracks, failedTracks } = await matchSpotifyTracksToYouTube(
             rawTracks.map((t) => ({ title: t.title, artist: t.artist, album: t.album, durationSec: t.durationSec, artworkUrl: t.artworkUrl, id: t.id })),
             libraryController,
             (current, total, matchedCount, currentTrackTitle) => {
               if (cancelImportRef.current) return;
               setLinkProgress({ current, total, matched: matchedCount });
-              setLinkStatus(`Matching ${current}/${total}: ${currentTrackTitle}`);
+              const exposedNote = sourceTotal && sourceTotal > total ? ` (Spotify exposed ${total} of ${sourceTotal})` : "";
+              setLinkStatus(`Matching ${current}/${total}${exposedNote}: ${currentTrackTitle}`);
             },
           );
           if (cancelImportRef.current) throw new Error("Import cancelled.");
@@ -348,8 +444,21 @@ export function CreatePlaylistModal({
         sourceUrl: url,
         unmatched,
       });
+      if (!coverPath && !coverRemoteUrl) {
+        // Prefer the Spotify-style 2x2 mosaic of the first four songs.
+        const mosaic = await buildMosaicCover(importedTracks.map((t) => t.artworkUrl));
+        setCoverRemoteUrl(mosaic ?? importedArtwork ?? null);
+      }
       if (!name.trim()) setName(importedTitle);
-      setLinkStatus(`Found ${importedTracks.length} playable track${importedTracks.length === 1 ? "" : "s"}${unmatched.length ? ` (${unmatched.length} unmatched)` : ""}.`);
+      const sourceCount = importedTracks.length + unmatched.length;
+      const totalNote = sourceTotal && sourceTotal > sourceCount
+        ? ` Spotify exposed ${sourceCount} of ${sourceTotal} tracks publicly.`
+        : "";
+      setLinkStatus(
+        unmatched.length > 0
+          ? `Imported ${importedTracks.length}/${sourceCount} tracks. ${unmatched.length} could not be matched.${totalNote}`
+          : `Imported ${importedTracks.length} track${importedTracks.length === 1 ? "" : "s"}.${totalNote}`
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not import this link.");
       setLinkStatus(null);
@@ -380,7 +489,9 @@ export function CreatePlaylistModal({
         addLocalPlaylistPath(created.id, path);
       }
 
-      const customCoverUrl = coverPath ? `${LOCAL_IMAGE_PREFIX}${coverPath}` : (mode === "link" ? linkResult?.artworkUrl : undefined);
+      const customCoverUrl = coverPath
+        ? `${LOCAL_IMAGE_PREFIX}${coverPath}`
+        : (coverRemoteUrl ?? (mode === "link" ? linkResult?.artworkUrl : undefined));
       const tracksToAdd = mode === "existing" ? selectedTrackList : mode === "link" ? (linkResult?.tracks ?? []) : [];
       if (tracksToAdd.length > 0) {
         const tracksToStore =
@@ -394,6 +505,17 @@ export function CreatePlaylistModal({
         await setCustomPlaylistArtwork(created.id, coverPath, {
           applyToTracks: applyCoverToTracks,
         });
+      } else if (coverRemoteUrl && /^(https?:|data:)/i.test(coverRemoteUrl)) {
+        const playlists = getLocalPlaylists().map((p) => p.id === created.id ? { ...p, artworkPath: coverRemoteUrl, updatedAt: Date.now() } : p);
+        writeLocalPlaylists(playlists as any, created.id);
+        if (applyCoverToTracks) {
+          const trackMap = readLocalPlaylistTracks();
+          const existing = trackMap[created.id] ?? [];
+          if (existing.length > 0) {
+            trackMap[created.id] = existing.map((t: any) => ({ ...t, artworkUrl: t.artworkUrl || coverRemoteUrl }));
+            writeLocalPlaylistTracks(trackMap);
+          }
+        }
       }
 
       // Store import metadata
@@ -409,8 +531,9 @@ export function CreatePlaylistModal({
           updatedAt: Date.now(),
         } : p);
         // also set artwork url when remote
-        if (!coverPath && linkResult.artworkUrl && /^https?:/i.test(linkResult.artworkUrl)) {
-          const withArt = playlists.map((p) => p.id === created.id ? { ...p, artworkPath: linkResult.artworkUrl } : p);
+        const effectiveRemoteCover = coverRemoteUrl ?? linkResult.artworkUrl;
+        if (!coverPath && effectiveRemoteCover && /^(https?:|data:)/i.test(effectiveRemoteCover)) {
+          const withArt = playlists.map((p) => p.id === created.id ? { ...p, artworkPath: effectiveRemoteCover } : p);
           writeLocalPlaylists(withArt as any, created.id);
         } else {
           writeLocalPlaylists(playlists as any, created.id);
@@ -455,7 +578,7 @@ export function CreatePlaylistModal({
           </button>
         </div>
 
-        <div className="flex items-center gap-4">
+        <div className="flex items-start gap-4">
           <button
             type="button"
             onClick={() => void handlePickCover()}
@@ -495,12 +618,12 @@ export function CreatePlaylistModal({
                 onClick={() => void handlePickCover()}
                 className="rounded-lg bg-white/[0.07] px-3 py-1.5 text-xs font-medium text-foreground hover:bg-white/[0.12] transition-colors cursor-pointer"
               >
-                {coverPath ? "Change cover" : "Upload cover art"}
+                {coverPath ? "Change cover" : "Upload cover"}
               </button>
-              {coverPath && (
+              {(coverPath || coverRemoteUrl) && (
                 <button
                   type="button"
-                  onClick={() => setCoverPath(null)}
+                  onClick={() => { setCoverPath(null); setCoverRemoteUrl(null); }}
                   className="rounded-lg px-2.5 py-1.5 text-xs text-muted-foreground hover:text-foreground cursor-pointer"
                 >
                   Remove
@@ -515,6 +638,41 @@ export function CreatePlaylistModal({
                 />
                 <span>Apply cover to songs</span>
               </label>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <span className="text-[11px] text-muted-foreground">Cover art</span>
+              <div className="grid grid-cols-6 gap-2 sm:grid-cols-8">
+                <button
+                  type="button"
+                  onClick={() => void handlePickCover()}
+                  className="flex aspect-square items-center justify-center rounded-lg border border-dashed border-white/15 bg-white/[0.04] text-muted-foreground hover:bg-white/[0.08] hover:text-foreground cursor-pointer"
+                  title="Upload custom cover"
+                >
+                  <PlusIcon size={14} />
+                </button>
+                {coverCandidates.map((url) => {
+                  const selected = !coverPath && (coverRemoteUrl ?? linkResult?.artworkUrl ?? null) === url;
+                  return (
+                    <button
+                      key={url}
+                      type="button"
+                      onClick={() => { setCoverPath(null); setCoverRemoteUrl(url); }}
+                      className={cn(
+                        "relative aspect-square overflow-hidden rounded-lg border transition cursor-pointer",
+                        selected ? "border-primary ring-2 ring-primary/30" : "border-white/10 hover:border-white/25"
+                      )}
+                      title="Use this cover"
+                    >
+                      <TrackArtwork artworkUrl={url} size={64} variant="playlist" className="size-full object-cover" />
+                      {selected && (
+                        <span className="absolute inset-0 grid place-items-center bg-black/25 text-white">
+                          <CheckIcon size={14} />
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
         </div>

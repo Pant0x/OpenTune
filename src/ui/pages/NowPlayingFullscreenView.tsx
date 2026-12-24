@@ -35,6 +35,7 @@ import {
 
 interface NowPlayingFullscreenViewProps {
   onClose: () => void;
+  onOpenHistory?: () => void;
 }
 
 function selectQueueSlice(session: PlayerSession | null) {
@@ -55,7 +56,7 @@ function queueSliceEqual(
   );
 }
 
-export function NowPlayingFullscreenView({ onClose }: NowPlayingFullscreenViewProps) {
+export function NowPlayingFullscreenView({ onClose, onOpenHistory }: NowPlayingFullscreenViewProps) {
   const track = usePlayerSelector((player) => player.currentTrack);
   const isPlaying = usePlayerSelector((player) => player.status === "playing");
   const reduceMotion = useReduceMotion();
@@ -471,10 +472,8 @@ export function NowPlayingFullscreenView({ onClose }: NowPlayingFullscreenViewPr
               >
                 <img
                   src={
-                    artistOverview?.headerUrl ||
-                    artistOverview?.avatarUrl ||
                     track?.artworkUrl ||
-                    ""
+                    (track?.artists?.[0]?.artworkUrl && track.artists[0].artworkUrl.startsWith("http") ? track.artists[0].artworkUrl : "")
                   }
                   alt={track?.artist ?? "Artist"}
                   referrerPolicy="no-referrer"
@@ -618,6 +617,54 @@ export function NowPlayingFullscreenView({ onClose }: NowPlayingFullscreenViewPr
                     </div>
                   ) : null}
 
+                  {(credits?.label || credits?.releaseDate) ? (
+                    <div className="flex flex-col border-t border-white/10 pt-3 gap-1">
+                      {credits?.label ? (
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-medium text-white/90 truncate">Label</span>
+                          <span className="text-xs text-white/60 shrink-0 truncate">{credits.label}</span>
+                        </div>
+                      ) : null}
+                      {credits?.releaseDate ? (
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-medium text-white/90 truncate">Released</span>
+                          <span className="text-xs text-white/60 shrink-0 truncate">{credits.releaseDate}</span>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
+
+                </div>
+              </div>
+
+              {/* Track details */}
+              <div className="flex flex-col gap-3">
+                <h3 className="text-lg font-bold text-white tracking-tight">Track details</h3>
+                <div className="rounded-2xl bg-white/5 border border-white/10 p-5 grid grid-cols-2 gap-x-4 gap-y-3 shadow-lg">
+                  <div className="flex flex-col min-w-0">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-white/45">Album</span>
+                    <span className="truncate text-sm font-semibold text-white/90" title={track?.album || "Single"}>
+                      {track?.album || "Single"}
+                    </span>
+                  </div>
+                  <div className="flex flex-col min-w-0">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-white/45">Released</span>
+                    <span className="truncate text-sm font-semibold text-white/90">
+                      {track?.releaseDate || track?.year || "Unknown"}
+                    </span>
+                  </div>
+                  <div className="flex flex-col min-w-0">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-white/45">Duration</span>
+                    <span className="truncate text-sm font-semibold text-white/90 tabular-nums">
+                      {track?.durationSec ? formatMinutesSeconds(track.durationSec) : "-"}
+                    </span>
+                  </div>
+                  <div className="flex flex-col min-w-0">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-white/45">Source</span>
+                    <span className="truncate text-sm font-semibold text-white/90">
+                      {track?.source === "youtube" ? "YouTube Music" : track?.source === "soundcloud" ? "SoundCloud" : track?.source === "local" ? "Local file" : "Spotify"}
+                    </span>
+                  </div>
                 </div>
               </div>
 
@@ -678,7 +725,7 @@ export function NowPlayingFullscreenView({ onClose }: NowPlayingFullscreenViewPr
 
       {isQueueSidebarOpen && (
         <div className="h-full w-[340px] max-w-[90vw] shrink-0 border-l border-white/10 bg-black/75 backdrop-blur-2xl">
-          <QueuePanel queueOnly onClose={() => setIsQueueSidebarOpen(false)} />
+          <QueuePanel queueOnly onOpenHistory={onOpenHistory} onClose={() => setIsQueueSidebarOpen(false)} />
         </div>
       )}
     </div>

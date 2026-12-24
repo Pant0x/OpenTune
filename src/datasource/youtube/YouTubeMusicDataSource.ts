@@ -7674,7 +7674,7 @@ export class YouTubeMusicDataSource extends DataSource {
     const normalizedQuery = query.trim();
     if (!normalizedQuery) return [];
     const cacheId = normalizedQuery.toLowerCase();
-    const cacheKey = `youtube-music:search:v2:${cacheId}`;
+    const cacheKey = `youtube-music:search:v3:${cacheId}`;
     const cached = await getCachedJson<Track[]>(cacheKey);
 
     if (cached) {
@@ -7756,11 +7756,34 @@ export class YouTubeMusicDataSource extends DataSource {
         })
         .filter((item): item is Track => Boolean(item));
       const scTracks: Track[] = scHits.map((hit) => hit.track);
+      // A song and its music-video upload are the same recording: once the official song is
+      // present, the video row is dropped so clicking the top result can never start the
+      // video clip instead of the release.
+      const recordingKey = (t: Track) => {
+        const title = (t.title || "")
+          .toLowerCase()
+          .replace(/\([^)]*\)|\[[^\]]*\]/g, " ")
+          .replace(/\b(official|video|audio|visualizer|lyrics?|hd|4k|explicit)\b/g, " ")
+          .replace(/[^a-z0-9\u0600-\u06ff]+/g, " ")
+          .trim();
+        const artist = (t.artist || "")
+          .toLowerCase()
+          .split(/,|&|\bfeat\b|\bft\b/)[0]
+          .replace(/[^a-z0-9\u0600-\u06ff]+/g, " ")
+          .trim();
+        return `${title}::${artist}`;
+      };
+      const songKeys = new Set(songTracks.map(recordingKey));
+      const dropDuplicateVideos = (list: Track[]) =>
+        list.filter((t) => !songKeys.has(recordingKey(t)));
+      // Priority order for search/import matching: official YouTube Music songs, then
+      // YouTube uploads, then SoundCloud as a last resort. Spotify imports should never
+      // prefer a SoundCloud upload over an official YouTube result.
       let tracks: Track[] = this.uniqueById([
         ...songTracks,
+        ...dropDuplicateVideos(videoTracks),
+        ...dropDuplicateVideos(webVideoTracks),
         ...scTracks,
-        ...videoTracks,
-        ...webVideoTracks,
       ]);
 
       if (tracks.length === 0) {
