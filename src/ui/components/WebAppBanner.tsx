@@ -1,17 +1,23 @@
 import { useEffect, useState } from "react";
 import { CloseIcon, DownloadIcon } from "@/ui/icons";
-import { OPENTUNE_RELEASES_URL } from "../../datasource/youtube/links";
+import {
+  buildOpenTuneTrackDeepLink,
+  isVideoId,
+  OPENTUNE_RELEASES_URL,
+} from "../../datasource/youtube/links";
 import { isTauriEnvironment } from "../../lib/oauthService";
+import { playerController, usePlayerSelector } from "../../player/playerStore";
 
 const DISMISSED_KEY = "opentune:web-banner-dismissed:v1";
 
 interface WebAppBannerProps {
-  /** Deep link (opentune://...) matching the currently opened track, album, artist, playlist, or profile. */
+  /** Fallback deep link (opentune://...) when no track is currently playing/loaded. */
   deepLink: string;
 }
 
 export function WebAppBanner({ deepLink }: WebAppBannerProps) {
   const [dismissed, setDismissed] = useState(true);
+  const currentTrack = usePlayerSelector((player) => player.currentTrack);
 
   useEffect(() => {
     if (isTauriEnvironment()) return;
@@ -33,6 +39,39 @@ export function WebAppBanner({ deepLink }: WebAppBannerProps) {
     }
   };
 
+  const resolveActiveDeepLink = (): string => {
+    if (currentTrack?.id) {
+      const startSec = Math.floor(playerController.getCurrentTime() || 0);
+      if (isVideoId(currentTrack.id)) {
+        return buildOpenTuneTrackDeepLink(currentTrack.id, startSec);
+      }
+      if (/^sc[:_]/i.test(currentTrack.id)) {
+        return `opentune://watch?v=${encodeURIComponent(currentTrack.id)}${startSec > 0 ? `&t=${startSec}` : ""}`;
+      }
+    }
+    return deepLink || "opentune://home";
+  };
+
+  const displayDeepLink =
+    currentTrack?.id && (isVideoId(currentTrack.id) || /^sc[:_]/i.test(currentTrack.id))
+      ? currentTrack.id
+        ? `opentune://watch?v=${encodeURIComponent(currentTrack.id)}`
+        : deepLink
+      : deepLink || "opentune://home";
+
+  const handleOpenInApp = (event: React.MouseEvent<HTMLAnchorElement>) => {
+    event.preventDefault();
+    const target = resolveActiveDeepLink();
+    if (currentTrack) {
+      try {
+        playerController.pause();
+      } catch {
+        // Ignore pause errors on handoff.
+      }
+    }
+    window.location.href = target;
+  };
+
   return (
     <div
       role="region"
@@ -47,17 +86,20 @@ export function WebAppBanner({ deepLink }: WebAppBannerProps) {
         />
         <div className="flex min-w-0 items-center gap-2">
           <span className="truncate font-semibold text-white">
-            Listen on the OpenTune app
+            {currentTrack?.title
+              ? `Listen to "${currentTrack.title}" on the OpenTune app`
+              : "Listen on the OpenTune app"}
           </span>
           <span className="hidden truncate text-zinc-400 sm:inline">
-            Native audio, offline downloads &amp; Discord Rich Presence
+            Native audio, downloads &amp; Discord RPC
           </span>
         </div>
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5">
         <a
-          href={deepLink || "opentune://home"}
+          href={displayDeepLink}
+          onClick={handleOpenInApp}
           className="inline-flex h-7 items-center rounded-full border border-white/15 bg-white/10 px-3 text-[11px] font-semibold text-white transition-colors hover:bg-white/20"
         >
           Open in App

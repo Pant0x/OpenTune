@@ -1026,6 +1026,28 @@ export default function App() {
       logInternalWarn("Error handling share link", { url, error: e });
     }
 
+    // Handle direct opentune://watch?v=<id>&t=<sec> handoff from OpenTune Web (including SoundCloud & timestamp seek)
+    if (/^opentune:\/\/(?:watch|track)/i.test(url.trim())) {
+      try {
+        const parsed = new URL(url.trim().replace(/^opentune:\/\//i, "https://opentune.local/"));
+        const targetId = parsed.searchParams.get("v") || parsed.searchParams.get("id");
+        const startSec = Number(parsed.searchParams.get("t") || 0);
+        if (targetId) {
+          playerUIStore.setLyricsOpen(false);
+          setWebAppDeepLink(buildOpenTuneTrackDeepLink(targetId, startSec > 0 ? startSec : undefined));
+          await playerController.playTrackById(targetId);
+          if (Number.isFinite(startSec) && startSec > 0) {
+            window.setTimeout(() => {
+              void playerController.seekTo(startSec);
+            }, 600);
+          }
+          return true;
+        }
+      } catch {
+        // Fall through to generic resolver below.
+      }
+    }
+
     let resolved: Awaited<ReturnType<typeof libraryController.resolveLink>> = null;
     try {
       resolved = await libraryController.resolveLink(url);
