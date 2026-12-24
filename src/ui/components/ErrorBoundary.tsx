@@ -38,6 +38,22 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
+    // After a web deploy, an open tab can try to load a lazy-imported chunk hash that no
+    // longer exists. Auto-reload once so the user lands on the fresh bundle cleanly.
+    const isChunkLoadError = /dynamically imported module|Importing a module script failed|Loading chunk \d+ failed/i.test(
+      error.message || "",
+    );
+    if (isChunkLoadError && typeof window !== "undefined") {
+      try {
+        const key = "opentune:chunk-reload-attempted";
+        if (sessionStorage.getItem(key) !== "1") {
+          sessionStorage.setItem(key, "1");
+          window.location.reload();
+          return;
+        }
+      } catch {}
+    }
+
     logInternalError("ErrorBoundary caught a render error", {
       label: this.props.label,
       error: error.message,

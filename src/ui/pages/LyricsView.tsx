@@ -756,20 +756,31 @@ function FullscreenVolumeSlider() {
       >
         <VolumeGlyph size={17} />
       </button>
-      <input
-        type="range"
-        min={0}
-        max={100}
-        step={1}
-        value={percent}
-        onChange={(e) => {
-          const next = Math.min(1, Math.max(0, Number(e.target.value) / 100));
-          void playerController.setVolume(next);
-        }}
-        className="h-2 flex-1 cursor-pointer appearance-none rounded-full bg-white/20 focus-visible:outline-none [&::-webkit-slider-runnable-track]:h-2 [&::-webkit-slider-runnable-track]:rounded-full [&::-webkit-slider-runnable-track]:bg-[linear-gradient(to_right,#ffffff_var(--vol-progress),rgba(255,255,255,0.22)_var(--vol-progress))] [&::-webkit-slider-thumb]:size-3.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:-mt-[3px]"
-        style={{ "--vol-progress": `${percent}%` } as React.CSSProperties}
-        aria-label={`Volume (${percent}%)`}
-      />
+      <div className="group/fsvol relative flex h-5 flex-1 items-center">
+        <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/20">
+          <div
+            className="h-full rounded-full bg-white transition-[width] duration-75"
+            style={{ width: `${percent}%` }}
+          />
+        </div>
+        <div
+          className="pointer-events-none absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow-[0_0_8px_rgba(255,255,255,0.65)] transition-transform group-hover/fsvol:scale-125"
+          style={{ left: `${percent}%` }}
+        />
+        <input
+          type="range"
+          min={0}
+          max={100}
+          step={1}
+          value={percent}
+          onChange={(e) => {
+            const next = Math.min(1, Math.max(0, Number(e.target.value) / 100));
+            void playerController.setVolume(next);
+          }}
+          className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+          aria-label={`Volume (${percent}%)`}
+        />
+      </div>
       <span className="size-5 shrink-0" aria-hidden="true" />
     </div>
   );
@@ -845,37 +856,49 @@ function FullscreenScrubber({
   }, [pendingSeekRef]);
 
   const totalDurationSec = Math.max(durationSec, engineDuration, 0);
+  const progressPercent = totalDurationSec > 0
+    ? Math.max(0, Math.min(100, (currentPlaybackTime / totalDurationSec) * 100))
+    : 0;
 
   return (
     <>
-      <input
-        type="range"
-        min={0}
-        max={totalDurationSec || 100}
-        step="any"
-        value={currentPlaybackTime}
-        onPointerDown={(e) => {
-          const rect = e.currentTarget.getBoundingClientRect();
-          if (rect.width > 0) {
-            const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-            const t = ratio * (totalDurationSec || 100);
+      <div className="group/fsscrub relative flex h-5 w-full items-center">
+        <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/20">
+          <div
+            className="h-full rounded-full bg-white transition-[width] duration-75"
+            style={{ width: `${progressPercent}%` }}
+          />
+        </div>
+        <div
+          className="pointer-events-none absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow-[0_0_8px_rgba(255,255,255,0.75)] transition-transform group-hover/fsscrub:scale-125"
+          style={{ left: `${progressPercent}%` }}
+        />
+        <input
+          type="range"
+          min={0}
+          max={totalDurationSec || 100}
+          step="any"
+          value={currentPlaybackTime}
+          onPointerDown={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            if (rect.width > 0) {
+              const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+              const t = ratio * (totalDurationSec || 100);
+              pendingSeekRef.current = { target: t, at: performance.now() };
+              setCurrentPlaybackTime(t);
+              void playerController.seekTo(t);
+            }
+          }}
+          onChange={(e) => {
+            const t = parseFloat(e.target.value);
             pendingSeekRef.current = { target: t, at: performance.now() };
             setCurrentPlaybackTime(t);
             void playerController.seekTo(t);
-          }
-        }}
-        onChange={(e) => {
-          const t = parseFloat(e.target.value);
-          pendingSeekRef.current = { target: t, at: performance.now() };
-          setCurrentPlaybackTime(t);
-          void playerController.seekTo(t);
-        }}
-        className="h-2 w-full cursor-pointer appearance-none rounded-full bg-white/20 focus-visible:outline-none transition-all [&::-webkit-slider-runnable-track]:h-2 [&::-webkit-slider-runnable-track]:rounded-full [&::-webkit-slider-runnable-track]:bg-[linear-gradient(to_right,#ffffff_var(--slider-progress),rgba(255,255,255,0.22)_var(--slider-progress))] [&::-webkit-slider-thumb]:size-4 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:-mt-1 [&::-webkit-slider-thumb]:shadow-[0_0_10px_rgba(255,255,255,0.85)]"
-        style={{
-          "--slider-progress": `${totalDurationSec > 0 ? Math.min(100, (currentPlaybackTime / totalDurationSec) * 100) : 0}%`,
-        } as React.CSSProperties}
-        aria-label="Seek track"
-      />
+          }}
+          className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+          aria-label="Seek track"
+        />
+      </div>
       <div className="flex items-center justify-between text-xs text-white/55 tabular-nums font-medium -mt-1">
         <span>{formatMinutesSeconds(currentPlaybackTime)}</span>
         <span>{totalDurationSec > 0 ? formatMinutesSeconds(totalDurationSec) : "--:--"}</span>

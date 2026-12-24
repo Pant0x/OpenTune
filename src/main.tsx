@@ -291,6 +291,18 @@ if (isTauriEnvironment()) {
   }, 600);
 }
 
+window.addEventListener("vite:preloadError", () => {
+  try {
+    const key = "opentune:chunk-reload-attempted";
+    if (sessionStorage.getItem(key) !== "1") {
+      sessionStorage.setItem(key, "1");
+      window.location.reload();
+    }
+  } catch {
+    window.location.reload();
+  }
+});
+
 window.addEventListener("error", (event) => {
   logInternalError("window.error", event.error ?? event.message, {
     filename: event.filename,
