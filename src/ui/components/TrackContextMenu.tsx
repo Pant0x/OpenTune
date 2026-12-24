@@ -8,7 +8,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { AlbumIcon, CheckIcon, CloseIcon, CompassIcon, DownloadIcon, HeartActiveIcon, HeartIcon, LinkIcon, ListIcon, PencilIcon, PlaylistAddIcon, PlaylistIcon, RadioIcon, SearchIcon, SkipNextIcon, TrashIcon } from "@/ui/icons";
+import { AlbumIcon, CheckIcon, CloseIcon, CompassIcon, DownloadIcon, HeartActiveIcon, HeartIcon, LinkIcon, ListIcon, PencilIcon, PlaylistAddIcon, PlaylistIcon, SearchIcon, SkipNextIcon, TrashIcon } from "@/ui/icons";
 import type { Playlist, Track, TrackRating } from "../../datasource/types";
 import {
   TrackContextMenuContext,
@@ -316,13 +316,6 @@ export function TrackContextMenuProvider({
     playerController.playNext(track);
     setMenuPosition(null);
     showToast(`"${track.title}" will play next`);
-  };
-
-  /** Plays the track solo and lets autoplay fill the rest, seeded from it — a YT Music mix. */
-  const startRadio = () => {
-    if (!track) return;
-    setMenuPosition(null);
-    void playerController.playTrackById(track.id, [track], true);
   };
 
   const copyPlatformLink = async (platform: "opentune" | "spotify" | "youtube" | "soundcloud") => {
@@ -651,13 +644,6 @@ export function TrackContextMenuProvider({
             <ListIcon size={18} aria-hidden="true" />
             <span className="flex-1">Add to queue</span>
           </button>
-          {/* Needs a YouTube video id to seed the mix — a local file has nothing to seed from. */}
-          {track.source !== "local" && (
-            <button type="button" role="menuitem" className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm text-foreground transition-colors hover:bg-card disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring" onClick={startRadio}>
-              <RadioIcon size={18} aria-hidden="true" />
-              <span className="flex-1">Start radio</span>
-            </button>
-          )}
           <button type="button" role="menuitem" className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm text-foreground transition-colors hover:bg-card disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring" onClick={openPicker}>
             <PlaylistAddIcon size={18} aria-hidden="true" />
             <span className="flex-1">Add to playlist</span>
@@ -777,7 +763,7 @@ export function TrackContextMenuProvider({
                   type="button"
                   role="menuitem"
                   onClick={() => void copyPlatformLink("opentune")}
-                  className="rounded-md bg-white/5 px-2 py-1 text-xs font-medium text-foreground transition-colors hover:bg-card cursor-pointer"
+                  className="rounded-md bg-[#ff4d5a]/15 border border-[#ff4d5a]/30 px-2 py-1 text-xs font-semibold text-[#ff6b76] transition-colors hover:bg-[#ff4d5a]/25 cursor-pointer"
                 >
                   OpenTune
                 </button>
@@ -785,7 +771,7 @@ export function TrackContextMenuProvider({
                   type="button"
                   role="menuitem"
                   onClick={() => void copyPlatformLink("spotify")}
-                  className="rounded-md bg-white/5 px-2 py-1 text-xs font-medium text-foreground transition-colors hover:bg-card cursor-pointer"
+                  className="rounded-md bg-[#1DB954]/15 border border-[#1DB954]/30 px-2 py-1 text-xs font-semibold text-[#1DB954] transition-colors hover:bg-[#1DB954]/25 cursor-pointer"
                 >
                   Spotify
                 </button>
@@ -793,7 +779,7 @@ export function TrackContextMenuProvider({
                   type="button"
                   role="menuitem"
                   onClick={() => void copyPlatformLink("youtube")}
-                  className="rounded-md bg-white/5 px-2 py-1 text-xs font-medium text-foreground transition-colors hover:bg-card cursor-pointer"
+                  className="rounded-md bg-[#FF0000]/15 border border-[#FF0000]/30 px-2 py-1 text-xs font-semibold text-[#ff4e4e] transition-colors hover:bg-[#FF0000]/25 cursor-pointer"
                 >
                   YouTube
                 </button>
@@ -801,7 +787,7 @@ export function TrackContextMenuProvider({
                   type="button"
                   role="menuitem"
                   onClick={() => void copyPlatformLink("soundcloud")}
-                  className="rounded-md bg-white/5 px-2 py-1 text-xs font-medium text-foreground transition-colors hover:bg-card cursor-pointer"
+                  className="rounded-md bg-[#FF5500]/15 border border-[#FF5500]/30 px-2 py-1 text-xs font-semibold text-[#ff7733] transition-colors hover:bg-[#FF5500]/25 cursor-pointer"
                 >
                   SoundCloud
                 </button>

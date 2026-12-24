@@ -6,7 +6,6 @@ import {
   CheckIcon,
   ClockIcon,
   CloseIcon,
-  CopyIcon,
   FacebookIcon,
   InstagramIcon,
   ListIcon,
@@ -14,7 +13,6 @@ import {
   PauseIcon,
   PlayIcon,
   PlayActiveIcon,
-  RadioIcon,
   SettingsIcon,
   ShareIcon,
   ShuffleIcon,
@@ -477,27 +475,6 @@ export function ArtistView({
       showToast("Song link copied to clipboard");
     } catch {
       showToast("Unable to copy link.");
-    }
-  };
-
-  const handleStartSongRadio = async (item: PopularSongItem) => {
-    if (!displayedArtist) return;
-    if (item.rawTrack) {
-      void playerController.playTrackById(item.rawTrack.id, [item.rawTrack], true);
-      showToast(`Starting song radio for "${item.name}"`);
-      return;
-    }
-    try {
-      const searchRes = await searchController.search(`${item.name} ${displayedArtist.name}`);
-      const song = searchRes.tracks?.[0];
-      if (song) {
-        void playerController.playTrackById(song.id, [song], true);
-        showToast(`Starting song radio for "${item.name}"`);
-      } else {
-        showToast("Unable to find song on YouTube Music.");
-      }
-    } catch (err) {
-      logInternalError("Failed to start song radio", err);
     }
   };
 
@@ -1295,17 +1272,6 @@ export function ArtistView({
                                 <ListIcon size={14} />
                                 <span>Add to queue</span>
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setActiveSongMenuId(null);
-                                  void handleStartSongRadio(item);
-                                }}
-                                className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium hover:bg-muted transition-colors cursor-pointer"
-                              >
-                                <RadioIcon size={14} className="text-sky-400" />
-                                <span>Go to song radio</span>
-                              </button>
                               {item.albumId && (
                                 <button
                                   type="button"
@@ -1346,17 +1312,58 @@ export function ArtistView({
                                 ));
                               })()}
                               <div className="my-1 h-px bg-border/40" />
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setActiveSongMenuId(null);
-                                  void copySongShareLink(item);
-                                }}
-                                className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium hover:bg-muted transition-colors cursor-pointer"
-                              >
-                                <CopyIcon size={14} />
-                                <span>Share</span>
-                              </button>
+                              <div className="flex flex-col gap-1 px-2 py-1">
+                                <span className="text-[11px] font-medium text-muted-foreground">Share link as</span>
+                                <div className="grid grid-cols-2 gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setActiveSongMenuId(null);
+                                      void copySongShareLink(item);
+                                    }}
+                                    className="rounded-md bg-[#ff4d5a]/15 border border-[#ff4d5a]/30 px-2 py-1 text-[11px] font-semibold text-[#ff6b76] hover:bg-[#ff4d5a]/25 transition-colors cursor-pointer"
+                                  >
+                                    OpenTune
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setActiveSongMenuId(null);
+                                      const q = encodeURIComponent(`${item.name} ${item.artist}`.trim());
+                                      void navigator.clipboard.writeText(`https://open.spotify.com/search/${q}`);
+                                      showToast("Spotify link copied");
+                                    }}
+                                    className="rounded-md bg-[#1DB954]/15 border border-[#1DB954]/30 px-2 py-1 text-[11px] font-semibold text-[#1DB954] hover:bg-[#1DB954]/25 transition-colors cursor-pointer"
+                                  >
+                                    Spotify
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setActiveSongMenuId(null);
+                                      const q = encodeURIComponent(`${item.name} ${item.artist}`.trim());
+                                      const url = item.id ? `https://music.youtube.com/watch?v=${encodeURIComponent(item.id)}` : `https://music.youtube.com/search?q=${q}`;
+                                      void navigator.clipboard.writeText(url);
+                                      showToast("YouTube link copied");
+                                    }}
+                                    className="rounded-md bg-[#FF0000]/15 border border-[#FF0000]/30 px-2 py-1 text-[11px] font-semibold text-[#ff4e4e] hover:bg-[#FF0000]/25 transition-colors cursor-pointer"
+                                  >
+                                    YouTube
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setActiveSongMenuId(null);
+                                      const q = encodeURIComponent(`${item.name} ${item.artist}`.trim());
+                                      void navigator.clipboard.writeText(`https://soundcloud.com/search?q=${q}`);
+                                      showToast("SoundCloud link copied");
+                                    }}
+                                    className="rounded-md bg-[#FF5500]/15 border border-[#FF5500]/30 px-2 py-1 text-[11px] font-semibold text-[#ff7733] hover:bg-[#FF5500]/25 transition-colors cursor-pointer"
+                                  >
+                                    SoundCloud
+                                  </button>
+                                </div>
+                              </div>
                             </div>
                           )}
                         </div>
