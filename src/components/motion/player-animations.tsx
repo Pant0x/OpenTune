@@ -227,21 +227,27 @@ export function EqualizerBars({
   const active = isPlaying && !reduceMotion;
 
   return (
-    <div className={cn("flex h-4 items-end gap-0.5", className)} aria-hidden="true">
+    <div className={cn("flex h-4 items-end gap-[2px]", className)} aria-hidden="true">
+      <style>{`
+        @keyframes opentune-eq-bounce {
+          0%, 100% { transform: scaleY(0.28); }
+          25% { transform: scaleY(1); }
+          50% { transform: scaleY(0.42); }
+          75% { transform: scaleY(0.84); }
+        }
+      `}</style>
       {BAR_DELAYS.map((delay, i) => (
-        <motion.span
+        <span
           key={i}
-          className={cn("w-1 rounded-full bg-emerald-400", barClassName)}
-          initial={false}
-          animate={
+          className={cn("block h-full w-1 origin-bottom rounded-full bg-emerald-400", barClassName)}
+          style={
             active
-              ? { height: ["25%", "100%", "40%", "85%", "25%"] }
-              : { height: isPlaying ? "70%" : "25%" }
-          }
-          transition={
-            active
-              ? { duration: 0.9, repeat: Infinity, ease: "easeInOut", delay }
-              : { duration: 0.25 }
+              ? {
+                  animation: `opentune-eq-bounce 0.85s ease-in-out ${delay}s infinite`,
+                }
+              : {
+                  transform: `scaleY(${isPlaying ? 0.65 : 0.28})`,
+                }
           }
         />
       ))}

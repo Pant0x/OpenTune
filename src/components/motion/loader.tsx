@@ -396,7 +396,7 @@ export function MusicVisualizer({ bars = 15, className }: MusicVisualizerProps) 
               )}%, transparent)`,
               // The centre leads and the edges trail, so the motion reads as coming from
               // the middle out rather than as fifteen bars bouncing independently.
-              animationDelay: `${(0.1 + distance * 0.4).toFixed(0)}s`,
+              animationDelay: `${(0.1 + distance * 0.4).toFixed(2)}s`,
             }}
           />
         );

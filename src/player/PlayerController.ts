@@ -615,12 +615,22 @@ export class PlayerController {
         /\b(official\s+)?(music\s+)?video\b|\bvideo\s+clip\b/i.test(knownTrack?.title || "");
       const isLiveOrFilm =
         /\blive\s+(at|from|performance|session)\b|\bshort\s+film\b|\bcover\b|\bconcert\b/i.test(knownTrack?.title || "");
+      const mayBeHiddenVideo = Boolean(
+        knownTrack &&
+        knownTrack.source === "youtube" &&
+        knownTrack.isVideo !== false &&
+        !/\s-\s*topic$/i.test(knownTrack.artist || ""),
+      );
       const needsReleaseUpgrade = Boolean(
         knownTrack &&
         knownTrack.source === "youtube" &&
         /^[A-Za-z0-9_-]{11}$/.test(knownTrack.id) &&
         !isLiveOrFilm &&
-        (knownTrack.isVideo === true || isVideoThumbnailUrl(knownTrack.artworkUrl) || looksLikeVideoTitle),
+        (knownTrack.isVideo === true ||
+          isVideoThumbnailUrl(knownTrack.artworkUrl) ||
+          looksLikeVideoTitle ||
+          mayBeHiddenVideo ||
+          (typeof knownTrack.durationSec === "number" && knownTrack.durationSec >= 180)),
       );
       if (needsReleaseUpgrade && knownTrack) {
         const upgradeKey = `video-release:${knownTrack.id}`;
@@ -645,7 +655,27 @@ export class PlayerController {
                 new Promise<Track[]>((resolve) => globalThis.setTimeout(() => resolve([]), 3500)),
               ]);
               const songs = results.filter((t) => t.source === "youtube" && !t.isVideo);
-              found = findBestTrackMatch(songs, cleanTitle || knownTrack.title, knownTrack.artist, knownTrack.durationSec) ?? null;
+              const candidate =
+                findBestTrackMatch(songs, cleanTitle || knownTrack.title, knownTrack.artist, knownTrack.durationSec) ??
+                findBestTrackMatch(songs, cleanTitle || knownTrack.title, knownTrack.artist, undefined) ??
+                null;
+              if (candidate && candidate.id !== knownTrack.id) {
+                const isExplicitVideo =
+                  knownTrack.isVideo === true ||
+                  isVideoThumbnailUrl(knownTrack.artworkUrl) ||
+                  looksLikeVideoTitle;
+                const candDur = candidate.durationSec;
+                const curDur = knownTrack.durationSec;
+                // Upgrade explicit videos always, OR hidden video IDs when official release is clearly shorter (no video intro/outro).
+                const clearlyShorterRelease =
+                  typeof candDur === "number" &&
+                  typeof curDur === "number" &&
+                  curDur - candDur >= 10 &&
+                  candDur >= 60;
+                if (isExplicitVideo || clearlyShorterRelease || knownTrack.isVideo === undefined) {
+                  found = candidate;
+                }
+              }
             }
             upgraded = found;
           } catch {
