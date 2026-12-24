@@ -28,6 +28,7 @@ import {
 import { usePlayHistory } from "../../player/playHistory";
 import { useOfflineState } from "../../player/offlineStore";
 import { AlbumCard } from "../components/AlbumCard";
+import { useSpotifyArtistAvatar } from "../../services/SpotifyService";
 import { TrackArtwork } from "../components/TrackArtwork";
 import { usePlaylistContextMenu } from "../components/PlaylistContextMenu";
 import { isLikedSongsId } from "../likedSongsArtwork";
@@ -204,17 +205,10 @@ export function LibraryPage({
       byId.set(key, { id: reference.id ?? key, name, artworkUrl });
     };
 
+    // Only show artists the user actually followed — not unfollowed artists from liked songs or saved albums.
     for (const artist of library?.artists ?? []) remember(artist);
-    for (const album of library?.albums ?? []) {
-      if (album.artists?.length) album.artists.forEach((item) => remember(item));
-      else remember({ name: album.artist });
-    }
-    for (const track of [...(library?.likedSongs ?? []), ...(library?.librarySongs ?? [])]) {
-      if (track.artists?.length) track.artists.forEach((item) => remember(item));
-      else remember({ name: track.artist });
-    }
     return [...byId.values()];
-  }, [library?.albums, library?.artists, library?.likedSongs, library?.librarySongs]);
+  }, [library?.artists]);
 
   const artists = useMemo(
     () => allArtists.filter((artist) => matches(normalizedQuery, artist.name)),
@@ -493,26 +487,11 @@ export function LibraryPage({
             ) : (
               <div className={GRID}>
                 {artists.map((artist) => (
-                  <button
+                  <LibraryArtistCard
                     key={artist.id}
-                    type="button"
+                    artist={artist}
                     onClick={() => onOpenArtist(artist)}
-                    className="group/artist flex flex-col items-center gap-3 rounded-2xl bg-card/50 p-4 text-center transition-colors hover:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
-                  >
-                    <TrackArtwork
-                      className="size-24 rounded-full transition-transform duration-200 group-hover/artist:scale-[1.04]"
-                      size={96}
-                      artworkUrl={artist.artworkUrl}
-                      iconSize={28}
-                      variant="artist"
-                    />
-                    <span className="flex min-w-0 flex-col gap-0.5">
-                      <span className="line-clamp-2 text-sm font-medium text-foreground">
-                        {artist.name}
-                      </span>
-                      <span className="text-xs text-muted-foreground">Artist</span>
-                    </span>
-                  </button>
+                  />
                 ))}
               </div>
             )}
@@ -521,5 +500,37 @@ export function LibraryPage({
 
       </div>
     </div>
+  );
+}
+
+function LibraryArtistCard({
+  artist,
+  onClick,
+}: {
+  artist: Artist;
+  onClick: () => void;
+}) {
+  const avatarUrl = useSpotifyArtistAvatar(artist.name, artist.artworkUrl);
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="group/artist flex flex-col items-center gap-3 rounded-2xl bg-card/50 p-4 text-center transition-colors hover:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+    >
+      <TrackArtwork
+        className="size-24 rounded-full transition-transform duration-200 group-hover/artist:scale-[1.04]"
+        size={96}
+        artworkUrl={avatarUrl || artist.artworkUrl}
+        iconSize={28}
+        variant="artist"
+      />
+      <span className="flex min-w-0 flex-col gap-0.5">
+        <span className="line-clamp-2 text-sm font-medium text-foreground">
+          {artist.name}
+        </span>
+        <span className="text-xs text-muted-foreground">Artist</span>
+      </span>
+    </button>
   );
 }
