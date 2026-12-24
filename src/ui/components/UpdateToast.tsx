@@ -203,7 +203,7 @@ export function UpdateToast({ update, onDismiss }: UpdateToastProps) {
             {installing ? (
               <>
                 <Loader variant="spinner" size={13} />
-                <span>Installing...</span>
+                <span>{isFinalizing ? "Installing..." : "Downloading..."}</span>
               </>
             ) : (
               <span>Download &amp; Install</span>
