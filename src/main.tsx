@@ -277,16 +277,18 @@ void (async () => {
   logInternalError("settings hydration failed", error);
 });
 
-// Initialize Discord RPC (non-blocking) in desktop environment
+// Initialize Discord RPC after first paint so startup stays responsive
 if (isTauriEnvironment()) {
-  logInternalInfo("[Discord RPC] Initializing Discord RPC service");
-  try {
-    void DiscordRpcService.init().catch((error) => {
-      logInternalError("[Discord RPC] initialization error", error);
-    });
-  } catch (error) {
-    logInternalError("[Discord RPC] failed to initialize", error);
-  }
+  window.setTimeout(() => {
+    logInternalInfo("[Discord RPC] Initializing Discord RPC service");
+    try {
+      void DiscordRpcService.init().catch((error) => {
+        logInternalError("[Discord RPC] initialization error", error);
+      });
+    } catch (error) {
+      logInternalError("[Discord RPC] failed to initialize", error);
+    }
+  }, 600);
 }
 
 window.addEventListener("error", (event) => {

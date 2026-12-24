@@ -6336,7 +6336,7 @@ async fn proxy_http_request(
 
 
 #[tauri::command]
-fn discord_rpc_update(
+async fn discord_rpc_update(
     discord_manager: tauri::State<
         '_,
         std::sync::Arc<std::sync::Mutex<discord_rpc::DiscordRpcManager>>,
@@ -6381,28 +6381,30 @@ fn discord_rpc_update(
         client_id,
     };
 
-    match discord_manager.lock() {
+    let manager_arc = std::sync::Arc::clone(&*discord_manager);
+    let _ = tauri::async_runtime::spawn_blocking(move || match manager_arc.lock() {
         Ok(manager) => {
             if let Err(e) = manager.update_presence(data) {
                 eprintln!("[internal][discord_rpc] failed to update presence: {}", e);
-                // Don't return error - Discord might not be running
             }
         }
         Err(e) => {
             eprintln!("[internal][discord_rpc] failed to lock manager: {}", e);
         }
-    }
+    })
+    .await;
     Ok(())
 }
 
 #[tauri::command]
-fn discord_rpc_clear(
+async fn discord_rpc_clear(
     discord_manager: tauri::State<
         '_,
         std::sync::Arc<std::sync::Mutex<discord_rpc::DiscordRpcManager>>,
     >,
 ) -> Result<(), CommandError> {
-    match discord_manager.lock() {
+    let manager_arc = std::sync::Arc::clone(&*discord_manager);
+    let _ = tauri::async_runtime::spawn_blocking(move || match manager_arc.lock() {
         Ok(manager) => {
             if let Err(e) = manager.clear_presence() {
                 eprintln!("[internal][discord_rpc] failed to clear presence: {}", e);
@@ -6411,19 +6413,21 @@ fn discord_rpc_clear(
         Err(e) => {
             eprintln!("[internal][discord_rpc] failed to lock manager: {}", e);
         }
-    }
+    })
+    .await;
     Ok(())
 }
 
 #[tauri::command]
-fn discord_rpc_init(
+async fn discord_rpc_init(
     discord_manager: tauri::State<
         '_,
         std::sync::Arc<std::sync::Mutex<discord_rpc::DiscordRpcManager>>,
     >,
     client_id: Option<String>,
 ) -> Result<(), CommandError> {
-    match discord_manager.lock() {
+    let manager_arc = std::sync::Arc::clone(&*discord_manager);
+    let res = tauri::async_runtime::spawn_blocking(move || match manager_arc.lock() {
         Ok(manager) => {
             if let Err(e) = manager.connect_with_client_id(client_id.as_deref()) {
                 eprintln!("[internal][discord_rpc] failed to initialize: {}", e);
@@ -6431,27 +6435,34 @@ fn discord_rpc_init(
                     message: format!("Failed to connect to Discord: {}", e),
                 });
             }
-            // Start periodic refresh after successful connection
             manager.start_periodic_refresh();
+            Ok(())
         }
         Err(e) => {
             eprintln!("[internal][discord_rpc] failed to lock manager: {}", e);
-            return Err(CommandError {
+            Err(CommandError {
                 message: "Failed to lock Discord manager".to_string(),
-            });
+            })
         }
+    })
+    .await;
+    match res {
+        Ok(inner) => inner,
+        Err(e) => Err(CommandError {
+            message: format!("Discord init task failed: {}", e),
+        }),
     }
-    Ok(())
 }
 
 #[tauri::command]
-fn discord_rpc_pause(
+async fn discord_rpc_pause(
     discord_manager: tauri::State<
         '_,
         std::sync::Arc<std::sync::Mutex<discord_rpc::DiscordRpcManager>>,
     >,
 ) -> Result<(), CommandError> {
-    match discord_manager.lock() {
+    let manager_arc = std::sync::Arc::clone(&*discord_manager);
+    let _ = tauri::async_runtime::spawn_blocking(move || match manager_arc.lock() {
         Ok(manager) => {
             if let Err(e) = manager.pause_presence() {
                 eprintln!("[internal][discord_rpc] failed to pause presence: {}", e);
@@ -6460,18 +6471,20 @@ fn discord_rpc_pause(
         Err(e) => {
             eprintln!("[internal][discord_rpc] failed to lock manager: {}", e);
         }
-    }
+    })
+    .await;
     Ok(())
 }
 
 #[tauri::command]
-fn discord_rpc_resume(
+async fn discord_rpc_resume(
     discord_manager: tauri::State<
         '_,
         std::sync::Arc<std::sync::Mutex<discord_rpc::DiscordRpcManager>>,
     >,
 ) -> Result<(), CommandError> {
-    match discord_manager.lock() {
+    let manager_arc = std::sync::Arc::clone(&*discord_manager);
+    let _ = tauri::async_runtime::spawn_blocking(move || match manager_arc.lock() {
         Ok(manager) => {
             if let Err(e) = manager.resume_presence() {
                 eprintln!("[internal][discord_rpc] failed to resume presence: {}", e);
@@ -6480,7 +6493,8 @@ fn discord_rpc_resume(
         Err(e) => {
             eprintln!("[internal][discord_rpc] failed to lock manager: {}", e);
         }
-    }
+    })
+    .await;
     Ok(())
 }
 
