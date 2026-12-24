@@ -1242,6 +1242,9 @@ function AccentHeading({ text }: { text: string }) {
   );
 }
 
+let cachedCommunityPlaylists: Array<Playlist & { playCount?: number; saveCount?: number; sourceUrl?: string }> = [];
+let cachedTopPicksItems: Array<{ kind: "track"; track: Track } | { kind: "album"; album: Album }> = [];
+
 function HomeFeaturedLayout({
   shelves,
   libraryState,
@@ -1283,15 +1286,55 @@ function HomeFeaturedLayout({
   const forYouScrollRef = useRef<HTMLDivElement>(null);
   const jumpBackInScrollRef = useRef<HTMLDivElement>(null);
   const communityScrollRef = useRef<HTMLDivElement>(null);
-  const [communityPlaylists, setCommunityPlaylists] = useState<Array<Playlist & { playCount?: number; saveCount?: number; sourceUrl?: string }>>([]);
+  const [communityPlaylists, setCommunityPlaylists] = useState<Array<Playlist & { playCount?: number; saveCount?: number; sourceUrl?: string }>>(
+    () => cachedCommunityPlaylists,
+  );
   useEffect(() => {
     let active = true;
-    void fetchCommunityPlaylists(18).then((items) => { if (active) setCommunityPlaylists(items); }).catch(() => {});
-    return () => { active = false; };
+    let delayedTimer: number | null = null;
+
+    const loadCommunity = () => {
+      void fetchCommunityPlaylists(18)
+        .then((items) => {
+          cachedCommunityPlaylists = items;
+          if (active) setCommunityPlaylists(items);
+        })
+        .catch(() => {});
+    };
+
+    loadCommunity();
+
+    const handlePrivacyChange = (event: Event) => {
+      const detail = (event as CustomEvent<{ playlistId?: string; name?: string; privacy?: "public" | "private" }>).detail;
+      if (detail?.privacy === "private" && (detail.playlistId || detail.name)) {
+        const targetName = detail.name?.trim().toLowerCase();
+        const filtered = cachedCommunityPlaylists.filter((pl) => {
+          if (detail.playlistId && pl.id === `community-playlist:${detail.playlistId}`) return false;
+          if (targetName && pl.title.trim().toLowerCase() === targetName) return false;
+          return true;
+        });
+        cachedCommunityPlaylists = filtered;
+        if (active) setCommunityPlaylists(filtered);
+      }
+      // Re-fetch immediately and once more after cloud push settles so newly public playlists appear fast.
+      loadCommunity();
+      if (delayedTimer !== null) window.clearTimeout(delayedTimer);
+      delayedTimer = window.setTimeout(() => {
+        delayedTimer = null;
+        if (active) loadCommunity();
+      }, 1800);
+    };
+
+    window.addEventListener("opentune:community-playlists:changed", handlePrivacyChange);
+    return () => {
+      active = false;
+      window.removeEventListener("opentune:community-playlists:changed", handlePrivacyChange);
+      if (delayedTimer !== null) window.clearTimeout(delayedTimer);
+    };
   }, []);
   const [topPicksItems, setTopPicksItems] = useState<
     Array<{ kind: "track"; track: Track } | { kind: "album"; album: Album }>
-  >([]);
+  >(() => cachedTopPicksItems);
   useEffect(() => {
     let active = true;
     void Promise.all([
@@ -1305,7 +1348,10 @@ function HomeFeaturedLayout({
         if (songs[i]) mixed.push({ kind: "track", track: songs[i] });
         if (albums[i] && mixed.length < 24) mixed.push({ kind: "album", album: albums[i] });
       }
-      setTopPicksItems(mixed);
+      if (mixed.length > 0) {
+        cachedTopPicksItems = mixed;
+        setTopPicksItems(mixed);
+      }
     }).catch(() => {});
     return () => { active = false; };
   }, []);

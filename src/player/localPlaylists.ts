@@ -485,7 +485,15 @@ export function setLocalPlaylistPrivacy(playlistId: string, privacy: "public" | 
     playlist.id === playlistId
       ? { ...playlist, privacy, updatedAt: Date.now(), publishedAt: privacy === "public" ? (playlist.publishedAt ?? new Date().toISOString()) : undefined }
       : playlist);
+  const target = playlists.find((playlist) => playlist.id === playlistId);
   writeLocalPlaylists(next, playlistId);
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent("opentune:community-playlists:changed", {
+        detail: { playlistId, name: target?.name, privacy },
+      }),
+    );
+  }
   return true;
 }
 
