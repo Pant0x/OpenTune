@@ -42,7 +42,6 @@ import {
 import { useTrackLyrics } from "../../hooks/useTrackLyrics";
 import { usePlayHistory } from "../../../player/playHistory";
 import { getLyricsOffset } from "../../settings/lyricsOffset";
-import { ArtistLinks } from "../ArtistLinks";
 import { CoverAmbienceCanvas } from "../CoverAmbienceCanvas";
 import { TrackArtwork } from "../TrackArtwork";
 import { useTrackContextMenu } from "../TrackContextMenu";
@@ -574,14 +573,22 @@ export function MobileNowPlayingSheet({
                   <h2 className="line-clamp-2 text-2xl font-bold tracking-tight text-white leading-tight">
                     {currentTrack.title}
                   </h2>
-                  <div className="mt-1 truncate text-sm font-medium text-white/75">
-                    <ArtistLinks
-                      artists={currentTrack.artists}
-                      fallback={currentTrack.artist}
-                      trackTitle={currentTrack.title}
-                      className="text-white/75 hover:text-white no-underline"
-                    />
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetName = primaryArtistName || currentTrack.artist;
+                      if (!targetName) return;
+                      onClose();
+                      onNavigateArtist({
+                        id: primaryArtistId || artistOverview?.spotifyId || targetName,
+                        name: targetName,
+                        artworkUrl: artistOverview?.avatarUrl || effectiveArtworkUrl,
+                      });
+                    }}
+                    className="mt-1 truncate text-left text-sm font-medium text-white/80 hover:text-white active:opacity-75 transition cursor-pointer"
+                  >
+                    {currentTrack.artist}
+                  </button>
                 </div>
                 <div className="flex shrink-0 items-center gap-1 pt-0.5">
                   <button
