@@ -31,6 +31,7 @@ import {
   usePlayerSessionSelector,
   shallowEqual,
 } from "../../player/playerStore";
+import { usePlayHistory } from "../../player/playHistory";
 import {
   buildOpenTuneProfileLink,
   type OpenTuneProfileLink,
@@ -248,6 +249,7 @@ export function ProfilePopupModal({
     }),
     shallowEqual,
   );
+  const durablePlayHistory = usePlayHistory();
   const positionSec = usePlayerSessionSelector((s) => s?.positionSec ?? 0);
 
   const currentTrack = playerState.currentTrack;
@@ -454,9 +456,10 @@ export function ProfilePopupModal({
     setAvatarFailed(false);
   }, [avatarUrl]);
 
-  // Recent tracks from local playback history + library recentlyPlayed
+  // Recent tracks from synced durable play history + session history + library recentlyPlayed
   const recentTracks = useMemo(() => {
     const combined = [
+      ...durablePlayHistory.map((entry) => entry.track),
       ...[...playerState.history].reverse(),
       ...(libraryState.library?.recentlyPlayed ?? []),
     ];
@@ -469,16 +472,23 @@ export function ProfilePopupModal({
       if (out.length >= 5) break;
     }
     return out;
-  }, [playerState.history, libraryState.library?.recentlyPlayed]);
+  }, [durablePlayHistory, playerState.history, libraryState.library?.recentlyPlayed]);
 
-  // Top artists, top tracks & top liked songs (most listened + liked) computed from history + liked pool
+  // Top artists, top tracks & top liked songs (most listened + liked) computed from synced history + liked pool
   const { topArtists, topTracks, topLikedTracks, totalMinutes } = useMemo(() => {
     const likedList = libraryState.library?.likedSongs ?? [];
     const likedIdSet = new Set(likedList.map((t) => t.id));
-    const historyPool = [
-      ...playerState.history,
-      ...(libraryState.library?.recentlyPlayed ?? []),
-    ];
+    const durableTracks = durablePlayHistory.map((entry) => entry.track);
+    const historyPool =
+      durableTracks.length > 0
+        ? [
+            ...durableTracks,
+            ...playerState.history.filter((t) => t?.id && !durableTracks.some((d) => d.id === t.id)),
+          ]
+        : [
+            ...playerState.history,
+            ...(libraryState.library?.recentlyPlayed ?? []),
+          ];
     const pool = [
       ...historyPool,
       ...likedList,
@@ -553,7 +563,7 @@ export function ProfilePopupModal({
       topLikedTracks: sortedLiked,
       totalMinutes: Math.max(1, Math.round(totalSec / 60)),
     };
-  }, [playerState.history, libraryState.library?.recentlyPlayed, libraryState.library?.likedSongs]);
+  }, [durablePlayHistory, playerState.history, libraryState.library?.recentlyPlayed, libraryState.library?.likedSongs]);
 
   const availablePlaylists = useMemo<Playlist[]>(() => {
     const remote = (libraryState.library?.playlists ?? []).filter(

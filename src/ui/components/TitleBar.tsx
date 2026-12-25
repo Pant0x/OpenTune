@@ -100,11 +100,11 @@ export function TitleBar({
   };
 
   return (
-    <div className="relative z-30 flex h-[var(--titlebar-height)] shrink-0 items-stretch bg-shell">
+    <div className="relative z-30 flex h-auto min-h-[var(--titlebar-height)] md:h-[var(--titlebar-height)] shrink-0 items-center md:items-stretch gap-2 px-3 pt-[max(env(safe-area-inset-top),28px)] pb-2 md:gap-0 md:px-0 md:py-0 bg-shell">
       <button
         type="button"
         className={cn(
-          "flex shrink-0 items-center gap-2.5 pl-5 pr-3 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset group cursor-pointer",
+          "hidden md:flex shrink-0 items-center gap-2.5 pl-5 pr-3 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset group cursor-pointer",
           isHomeActive ? "text-primary" : "text-foreground",
         )}
         onClick={() => {
@@ -157,13 +157,13 @@ export function TitleBar({
 
       <div
         data-tauri-drag-region=""
-        className="flex min-w-0 flex-1 items-center justify-center cursor-default select-none h-full"
+        className="hidden md:flex min-w-0 flex-1 items-center justify-center cursor-default select-none h-full"
         aria-label="Drag window"
       />
 
-      {/* Mathematically Centered Search Bar across entire window width */}
-      <div className="pointer-events-none absolute inset-0 flex items-center justify-center z-10">
-        <div data-tauri-drag-region="none" className="w-full max-w-lg pointer-events-auto px-4">
+      {/* Mathematically Centered Search Bar on desktop; inline flex-1 on mobile */}
+      <div className="relative flex flex-1 min-w-0 items-center z-10 md:pointer-events-none md:absolute md:inset-0 md:justify-center">
+        <div data-tauri-drag-region="none" className="w-full md:max-w-lg md:pointer-events-auto md:px-4">
           <SearchBar
             onSearch={onSearch}
             onOpen={onOpenSearch}
@@ -194,7 +194,6 @@ export function TitleBar({
               aria-label="Update Available"
               onClick={() => {
                 onTriggerUpdate?.();
-                onOpenSettings?.();
               }}
               className="flex items-center gap-1.5 rounded-full bg-primary/20 hover:bg-primary/30 text-primary border border-primary/40 px-2.5 py-1 text-xs font-semibold transition cursor-pointer shadow-sm"
             >

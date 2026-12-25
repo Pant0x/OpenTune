@@ -183,7 +183,7 @@ export function MediaHeader({
 
   return (
     <>
-      <header className="relative flex flex-wrap items-end gap-6 px-1 pb-6 pt-2">
+      <header className="relative flex flex-col items-center text-center gap-4 px-1 pb-5 pt-2 md:flex-row md:flex-wrap md:items-end md:text-left md:gap-6 md:pb-6">
         {artworkSlot ? (
           <div
             onClick={() => {
@@ -201,7 +201,7 @@ export function MediaHeader({
               if (artworkUrl) setIsLightboxOpen(true);
             }}
             className={cn(
-              "group relative size-44 shrink-0 overflow-hidden shadow-2xl transition-transform duration-200 hover:scale-105 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "group relative size-48 md:size-44 shrink-0 overflow-hidden shadow-2xl transition-transform duration-200 hover:scale-105 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               circularArtwork ? "rounded-full" : "rounded-xl",
             )}
             title="Click to preview cover art"
@@ -217,20 +217,20 @@ export function MediaHeader({
           </button>
         )}
 
-      <div className="flex min-w-0 flex-1 flex-col gap-2">
+      <div className="flex w-full min-w-0 flex-1 flex-col items-center gap-1.5 md:w-auto md:items-start md:gap-2">
         {eyebrow ? (
           <span className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
             {eyebrow}
           </span>
         ) : null}
         {/* Long album titles otherwise push the actions off the row entirely. */}
-        <h1 className="line-clamp-2 text-4xl font-bold tracking-[-0.03em] text-foreground">
+        <h1 className="line-clamp-2 text-2xl sm:text-3xl md:text-4xl font-bold tracking-[-0.03em] text-foreground">
           {title}
         </h1>
         {subtitle ? <div className="text-sm text-foreground/80">{subtitle}</div> : null}
         {meta ? <p className="text-xs text-muted-foreground">{meta}</p> : null}
 
-        <div className="mt-2 flex flex-wrap items-center gap-2">
+        <div className="mt-2 flex flex-wrap items-center justify-center gap-2 md:justify-start">
           {playback ? (
             /*
              * Reflects this collection's own state, not the player's: it only becomes a

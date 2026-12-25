@@ -2,10 +2,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { SpinnerSteps } from "@/components/motion/loader";
 import { cn } from "@/lib/utils";
-import { MaximizeSquareMinimalisticIcon, PlayActiveIcon, SidebarMinimalisticIcon } from "@/ui/icons";
+import { MaximizeSquareMinimalisticIcon, PauseActiveIcon, PlayActiveIcon, SidebarMinimalisticIcon, SkipNextIcon } from "@/ui/icons";
+import { TrackArtwork } from "../TrackArtwork";
 import { tauriFetch } from "../../../datasource/youtube/tauriFetch";
 import { isTauriEnvironment } from "../../../lib/oauthService";
-import { usePlayerSelector } from "../../../player/playerStore";
+import { playerController, usePlayerSelector } from "../../../player/playerStore";
 import { getVideoArtworkFallback } from "../../../datasource/youtube/artwork";
 import { SpotifyService } from "../../../services/SpotifyService";
 import { useArtworkDominantColor } from "../../hooks/useArtworkDominantColor";
@@ -43,6 +44,7 @@ const CONNECTION_CHECK_URLS = [
 
 export function PlayerBar({ onToggleLyrics, onToggleQueue: _onToggleQueue, isQueueOpen: _isQueueOpen, onConnectionRestored, handlePlayerBarClick: _handlePlayerBarClick }: PlayerBarProps) {
   const currentTrack = usePlayerSelector((player) => player.currentTrack);
+  const isTrackPlaying = usePlayerSelector((player) => player.status === "playing");
   const playerUIState = usePlayerUIState();
   const isFullscreen = playerUIState.isLyricsFullscreen && playerUIState.isLyricsOpen;
   const isSidebarOpen = playerUIState.isQueueOpen;
@@ -239,7 +241,51 @@ export function PlayerBar({ onToggleLyrics, onToggleQueue: _onToggleQueue, isQue
 
       <div
         style={coverAmbienceStyle}
-        className="group/playerbar flex shrink-0 items-center rounded-[14px] bg-background text-foreground border border-white/[0.06] shadow-[0_8px_28px_rgba(0,0,0,0.45)] px-4 py-2 min-h-[72px]"
+        onClick={() => onToggleLyrics()}
+        className="flex md:hidden shrink-0 items-center gap-3 rounded-xl bg-zinc-900/95 text-foreground border border-white/[0.08] shadow-xl px-2.5 py-2 mx-2 mb-[calc(62px+max(env(safe-area-inset-bottom),10px))] cursor-pointer"
+      >
+        <div className="size-11 shrink-0 overflow-hidden rounded-lg bg-zinc-800">
+          <TrackArtwork
+            artworkUrl={effectiveArtworkUrl}
+            size={120}
+            iconSize={20}
+            className="size-full object-cover"
+          />
+        </div>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate text-[13px] font-semibold text-white leading-tight">
+            {currentTrack?.title || "Not playing"}
+          </span>
+          <span className="truncate text-[11px] text-zinc-400 leading-tight mt-0.5">
+            {currentTrack?.artist || "OpenTune"}
+          </span>
+        </div>
+        <div
+          className="flex shrink-0 items-center gap-1"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            onClick={() => void playerController.togglePlayPause()}
+            aria-label={isTrackPlaying ? "Pause" : "Play"}
+            className="flex size-9 items-center justify-center rounded-full bg-white text-black active:scale-95 transition cursor-pointer"
+          >
+            {isTrackPlaying ? <PauseActiveIcon size={16} /> : <PlayActiveIcon size={16} />}
+          </button>
+          <button
+            type="button"
+            onClick={() => void playerController.skipToNext()}
+            aria-label="Next track"
+            className="flex size-9 items-center justify-center rounded-full text-white/85 active:scale-95 transition cursor-pointer"
+          >
+            <SkipNextIcon size={18} />
+          </button>
+        </div>
+      </div>
+
+      <div
+        style={coverAmbienceStyle}
+        className="group/playerbar hidden md:flex shrink-0 items-center rounded-[14px] bg-background text-foreground border border-white/[0.06] shadow-[0_8px_28px_rgba(0,0,0,0.45)] px-4 py-2 min-h-[72px]"
       >
         <div className="grid w-full grid-cols-[minmax(250px,1.3fr)_minmax(320px,2fr)_minmax(180px,1fr)] items-center gap-4">
           {/* Left: Track Info & Like */}

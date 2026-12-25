@@ -334,7 +334,7 @@ export function Layout({
           />
         )}
 
-        {!hideSidebar && <div className="w-1 shrink-0" aria-hidden="true" />}
+        {!hideSidebar && <div className="hidden md:block w-1 shrink-0" aria-hidden="true" />}
         {/* Single Liner-style rounded pane with one unified padding boundary so full-bleed
             heroes meet the edges cleanly with zero nested container seam. */}
         <div
@@ -397,7 +397,7 @@ export function Layout({
                     ? "p-0 pb-0 scroll-pb-0 rounded-none overflow-hidden bg-black"
                     : isLyricsOpen
                       ? "p-0 pb-0 scroll-pb-0 rounded-[14px] overflow-hidden bg-background"
-                      : "px-6 pt-5 pb-28 scroll-pb-28",
+                      : "px-3 pt-3 pb-36 scroll-pb-36 md:px-6 md:pt-5 md:pb-28 md:scroll-pb-28",
                 )}
                 data-page-scroll-root
               >
