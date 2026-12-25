@@ -6927,6 +6927,7 @@ async fn wait_for_oauth_callback(
     let mut lock = state.0.lock().await;
     *lock = None;
 
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     if let Some(main_win) = app.get_webview_window("main") {
         let _ = main_win.unminimize();
         let _ = main_win.show();
