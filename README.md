@@ -10,6 +10,7 @@
 </p>
 
 <p align="center">
+  <a href="https://pant0x.github.io/OpenTune/"><img src="https://img.shields.io/badge/Landing_Page-GitHub_Pages-e55454?style=for-the-badge&logo=github&logoColor=white" alt="Landing Page"></a>
   <a href="https://opentunex.vercel.app/"><img src="https://img.shields.io/badge/Web_App-Launch-000000?style=for-the-badge&logo=vercel&logoColor=white" alt="Web App"></a>
   <a href="https://github.com/Pant0x/OpenTune/releases/latest"><img src="https://img.shields.io/github/v/release/Pant0x/OpenTune?style=for-the-badge&color=ffffff&label=release&labelColor=18181b" alt="Latest Release"></a>
   <a href="https://github.com/Pant0x/OpenTune/releases/latest"><img src="https://img.shields.io/github/downloads/Pant0x/OpenTune/total?style=for-the-badge&color=ffffff&label=downloads&labelColor=18181b" alt="Downloads"></a>
@@ -18,7 +19,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Pant0x/OpenTune/releases/latest"><b>Download Latest Release</b></a> &bull;
+  <a href="https://pant0x.github.io/OpenTune/"><b>Website &amp; Direct Downloads</b></a> &bull;
+  <a href="https://github.com/Pant0x/OpenTune/releases/latest"><b>Latest Release</b></a> &bull;
   <a href="https://opentunex.vercel.app/"><b>Open Web App</b></a> &bull;
   <a href="https://ko-fi.com/pant0x"><b>Support on Ko-fi</b></a>
 </p>

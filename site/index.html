@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>OpenTune — Fast, open-source music client</title>
+  <meta name="description" content="OpenTune is a fast, open-source music client with native Rust audio, synced lyrics, and cross-device cloud sync for Windows, macOS, Linux, Android, and the Web." />
+  <meta property="og:title" content="OpenTune" />
+  <meta property="og:description" content="Native Rust audio, synced lyrics, and cross-device cloud sync across Windows, macOS, Linux, Android, and Web." />
+  <meta property="og:image" content="./icon.png" />
+  <meta name="theme-color" content="#000000" />
+  <link rel="icon" type="image/png" href="./icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="nav">
+    <div class="container nav-inner">
+      <a class="brand" href="#top" aria-label="OpenTune home">
+        <img src="./icon.png" alt="OpenTune" width="28" height="28" />
+        <span>OpenTune</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#features">Features</a>
+        <a href="#downloads">Downloads</a>
+        <a href="https://opentunex.vercel.app/" target="_blank" rel="noopener noreferrer">Web App</a>
+        <a href="https://github.com/Pant0x/OpenTune" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+      <a class="btn btn-sm btn-primary nav-cta" href="#downloads">Download</a>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero -->
+    <section class="hero">
+      <div class="hero-glow" aria-hidden="true"></div>
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <a id="release-pill" class="release-pill" href="https://github.com/Pant0x/OpenTune/releases/latest" target="_blank" rel="noopener noreferrer">
+            <span class="pill-dot" aria-hidden="true"></span>
+            <span id="release-pill-text">v2.0.7 — latest release</span>
+          </a>
+
+          <h1>Music, fast and yours on every device.</h1>
+
+          <p class="hero-lead">
+            An open-source music client built on a native Rust audio engine with real-time synced lyrics,
+            universal playlist importing, and instant cloud sync across Windows, macOS, Linux, Android, and the Web.
+          </p>
+
+          <div class="hero-actions">
+            <a id="primary-download-btn" class="btn btn-primary btn-lg" href="#downloads">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+              </svg>
+              <span id="primary-download-label">Download OpenTune</span>
+            </a>
+
+            <a class="btn btn-secondary btn-lg" href="https://opentunex.vercel.app/" target="_blank" rel="noopener noreferrer">
+              Open Web App
+            </a>
+          </div>
+
+          <p class="hero-meta">
+            <span id="primary-download-sub">Free &amp; Apache 2.0 &bull; Windows, macOS, Linux, Android 8+, Web</span>
+          </p>
+        </div>
+
+        <!-- Interactive App Preview (pure HTML/CSS, zero external screenshots) -->
+        <div class="preview-shell" aria-label="Interactive OpenTune preview">
+          <div class="preview-topbar">
+            <div class="preview-tabs" role="tablist" aria-label="Preview modes">
+              <button class="preview-tab is-active" type="button" role="tab" aria-selected="true" data-tab="home">Home</button>
+              <button class="preview-tab" type="button" role="tab" aria-selected="false" data-tab="lyrics">Lyrics</button>
+              <button class="preview-tab" type="button" role="tab" aria-selected="false" data-tab="sync">Cloud Sync</button>
+            </div>
+            <span class="preview-version" id="preview-version">v2.0.7</span>
+          </div>
+
+          <div class="preview-body">
+            <!-- Home tab -->
+            <div class="preview-panel is-active" data-panel="home">
+              <div class="mock-section-title">Top <span>picks</span></div>
+              <div class="mock-cards">
+                <div class="mock-card">
+                  <div class="mock-art art-violet"></div>
+                  <strong>Midnight Drive</strong>
+                  <small>Official release</small>
+                </div>
+                <div class="mock-card">
+                  <div class="mock-art art-crimson"></div>
+                  <strong>After Hours</strong>
+                  <small>Album &bull; 48 kHz Opus</small>
+                </div>
+                <div class="mock-card">
+                  <div class="mock-art art-cyan"></div>
+                  <strong>Neon Horizon</strong>
+                  <small>Single</small>
+                </div>
+              </div>
+
+              <div class="mock-section-title" style="margin-top: 18px;">For <span>you</span></div>
+              <div class="mock-list">
+                <div class="mock-row">
+                  <span class="mock-thumb art-amber"></span>
+                  <span class="mock-row-text"><strong>Static-Free Audio</strong><small>rodio &bull; symphonia &bull; libopus</small></span>
+                  <span class="mock-badge">48 kHz</span>
+                </div>
+                <div class="mock-row">
+                  <span class="mock-thumb art-emerald"></span>
+                  <span class="mock-row-text"><strong>Public Tuner's Playlists</strong><small>Shared live across devices</small></span>
+                  <span class="mock-badge">Live</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Lyrics tab -->
+            <div class="preview-panel" data-panel="lyrics">
+              <div class="mock-lyrics">
+                <p class="lyric dim">City lights fading out behind the glass</p>
+                <p class="lyric dim">Turn the volume up until the shadows pass</p>
+                <p class="lyric active">Every beat hits clean, no static on the line</p>
+                <p class="lyric">Synced word by word, right on time</p>
+                <p class="lyric dim">Pick up on your phone where the desktop stopped</p>
+                <p class="lyric dim">Your queue, your likes, every playlist locked</p>
+              </div>
+            </div>
+
+            <!-- Sync tab -->
+            <div class="preview-panel" data-panel="sync">
+              <div class="mock-sync-list">
+                <div class="mock-sync-item">
+                  <span class="sync-dot"></span>
+                  <div>
+                    <strong>Windows &bull; Desktop</strong>
+                    <small>Native Rust audio + Discord RPC</small>
+                  </div>
+                  <span class="sync-state">Synced</span>
+                </div>
+                <div class="mock-sync-item">
+                  <span class="sync-dot"></span>
+                  <div>
+                    <strong>macOS &bull; ARM &amp; Intel</strong>
+                    <small>Gapless + 10-band EQ &amp; reverb</small>
+                  </div>
+                  <span class="sync-state">Synced</span>
+                </div>
+                <div class="mock-sync-item">
+                  <span class="sync-dot"></span>
+                  <div>
+                    <strong>Linux &bull; AppImage / deb / rpm</strong>
+                    <small>MPRIS media controls + offline cache</small>
+                  </div>
+                  <span class="sync-state">Synced</span>
+                </div>
+                <div class="mock-sync-item">
+                  <span class="sync-dot"></span>
+                  <div>
+                    <strong>Android 8+ &bull; arm64 APK</strong>
+                    <small>Background AAudio + lock-screen widget</small>
+                  </div>
+                  <span class="sync-state">Synced</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="preview-player">
+            <button id="preview-play-btn" class="preview-play" type="button" aria-label="Pause preview animation">
+              <svg id="preview-play-icon" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <rect x="6" y="4" width="4" height="16" rx="1"></rect>
+                <rect x="14" y="4" width="4" height="16" rx="1"></rect>
+              </svg>
+            </button>
+            <div class="preview-track">
+              <div class="preview-track-meta">
+                <strong>OpenTune Engine</strong>
+                <span id="preview-time">1:12 / 3:07</span>
+              </div>
+              <div class="preview-bar">
+                <div id="preview-progress" class="preview-progress"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Downloads -->
+    <section id="downloads" class="section">
+      <div class="container">
+        <div class="section-head">
+          <h2>Download for your platform</h2>
+          <p>Every button downloads the latest release file directly from GitHub. Your settings, offline library, and signed-in account stay intact when updating.</p>
+        </div>
+
+        <div class="download-grid">
+          <!-- Windows -->
+          <article class="dl-card" data-platform="windows">
+            <div class="dl-head">
+              <div class="dl-icon" aria-hidden="true">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M3 5.5 10.5 4.4v7.1H3V5.5Zm8.5-1.2L21 3v8.5h-9.5V4.3ZM3 12.5h7.5v7.1L3 18.5v-6Zm8.5 0H21V21l-9.5-1.3v-7.2Z"/></svg>
+              </div>
+              <div>
+                <h3>Windows</h3>
+                <p>Windows 10 / 11 (x64)</p>
+              </div>
+            </div>
+            <div class="dl-buttons">
+              <a class="dl-btn dl-btn-primary" data-asset="win-setup" href="https://github.com/Pant0x/OpenTune/releases/download/v2.0.7/OpenTune_2.0.7_x64-setup.exe" download>
+                <span>Setup Installer (.exe)</span>
+                <span class="dl-size" data-size="win-setup">10.3 MB</span>
+              </a>
+              <div class="dl-row">
+                <a class="dl-btn" data-asset="win-msi" href="https://github.com/Pant0x/OpenTune/releases/download/v2.0.7/OpenTune_2.0.7_x64_en-US.msi" download>
+                  <span>MSI Installer</span>
+                  <span class="dl-size" data-size="win-msi">12.7 MB</span>
+                </a>
+                <a class="dl-btn" data-asset="win-portable" href="https://github.com/Pant0x/OpenTune/releases/download/v2.0.7/opentune.exe" download>
+                  <span>Portable (.exe)</span>
+                  <span class="dl-size" data-size="win-portable">29.5 MB</span>
+                </a>
+              </div>
+            </div>
+          </article>
+
+          <!-- macOS -->
+          <article class="dl-card" data-platform="macos">
+            <div class="dl-head">
+              <div class="dl-icon" aria-hidden="true">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M16.4 12.7c0-2.1 1.7-3.1 1.8-3.2-1-1.5-2.6-1.7-3.1-1.7-1.3-.1-2.6.8-3.2.8-.7 0-1.7-.8-2.8-.7-1.4 0-2.8.8-3.5 2.1-1.5 2.6-.4 6.5 1.1 8.6.7 1 1.6 2.2 2.7 2.1 1.1 0 1.5-.7 2.8-.7 1.3 0 1.7.7 2.8.7 1.2 0 1.9-1 2.6-2 .8-1.2 1.2-2.4 1.2-2.4-.1 0-2.4-.9-2.4-3.5ZM14.2 6.3c.6-.7 1-1.7.9-2.7-.9 0-1.9.6-2.5 1.3-.5.6-1 1.6-.9 2.6 1 .1 1.9-.5 2.5-1.2Z"/></svg>
+              </div>
+              <div>
+                <h3>macOS</h3>
+                <p>Apple Silicon &amp; Intel</p>
+              </div>
+            </div>
+            <div class="dl-buttons">
+              <a class="dl-btn dl-btn-primary" data-asset="mac-arm" href="https://github.com/Pant0x/OpenTune/releases/download/v2.0.7/OpenTune_2.0.7_aarch64.dmg" download>
+                <span>Apple Silicon (.dmg)</span>
+                <span class="dl-size" data-size="mac-arm">13.4 MB</span>
+              </a>
+              <a class="dl-btn" data-asset="mac-intel" href="https://github.com/Pant0x/OpenTune/releases/download/v2.0.7/OpenTune_2.0.7_x64.dmg" download>
+                <span>Intel x64 (.dmg)</span>
+                <span class="dl-size" data-size="mac-intel">14.0 MB</span>
+              </a>
+            </div>
+          </article>
+
+          <!-- Linux -->
+          <article class="dl-card" data-platform="linux">
+            <div class="dl-head">
+              <div class="dl-icon" aria-hidden="true">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+              </div>
+              <div>
+                <h3>Linux</h3>
+                <p>Ubuntu, Debian, Fedora, Arch &amp; more</p>
+              </div>
+            </div>
+            <div class="dl-buttons">
+              <a class="dl-btn dl-btn-primary" data-asset="linux-appimage" href="https://github.com/Pant0x/OpenTune/releases/download/v2.0.7/OpenTune_2.0.7_amd64.AppImage" download>
+                <span>AppImage (Universal)</span>
+                <span class="dl-size" data-size="linux-appimage">104.3 MB</span>
+              </a>
+              <div class="dl-row">
+                <a class="dl-btn" data-asset="linux-deb" href="https://github.com/Pant0x/OpenTune/releases/download/v2.0.7/OpenTune_2.0.7_amd64.deb" download>
+                  <span>Debian (.deb)</span>
+                  <span class="dl-size" data-size="linux-deb">14.0 MB</span>
+                </a>
+                <a class="dl-btn" data-asset="linux-rpm" href="https://github.com/Pant0x/OpenTune/releases/download/v2.0.7/OpenTune-2.0.7-1.x86_64.rpm" download>
+                  <span>RPM (.rpm)</span>
+                  <span class="dl-size" data-size="linux-rpm">14.0 MB</span>
+                </a>
+              </div>
+            </div>
+          </article>
+
+          <!-- Android -->
+          <article class="dl-card" data-platform="android">
+            <div class="dl-head">
+              <div class="dl-icon" aria-hidden="true">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M17.6 9.48 19.44 6.3a.5.5 0 0 0-.87-.5l-1.88 3.25a11.35 11.35 0 0 0-9.38 0L5.43 5.8a.5.5 0 1 0-.87.5l1.84 3.18A9.85 9.85 0 0 0 2 17.5h20a9.85 9.85 0 0 0-4.4-8.02ZM8 14.5a1 1 0 1 1 0-2 1 1 0 0 1 0 2Zm8 0a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z"/></svg>
+              </div>
+              <div>
+                <h3>Android</h3>
+                <p>Android 8.0+ (arm64-v8a)</p>
+              </div>
+            </div>
+            <div class="dl-buttons">
+              <a class="dl-btn dl-btn-primary" data-asset="android-apk" href="https://github.com/Pant0x/OpenTune/releases/download/v2.0.7/OpenTune_2.0.7_arm64.apk" download>
+                <span>Download APK (.apk)</span>
+                <span class="dl-size" data-size="android-apk">32.5 MB</span>
+              </a>
+              <a class="dl-btn" href="https://opentunex.vercel.app/" target="_blank" rel="noopener noreferrer">
+                <span>Or open Web App</span>
+                <span class="dl-size">Instant</span>
+              </a>
+            </div>
+          </article>
+        </div>
+
+        <p class="dl-footnote">
+          Looking for older versions or release checksums?
+          <a href="https://github.com/Pant0x/OpenTune/releases" target="_blank" rel="noopener noreferrer">Browse all GitHub Releases</a>.
+        </p>
+      </div>
+    </section>
+
+    <!-- Features -->
+    <section id="features" class="section">
+      <div class="container">
+        <div class="section-head">
+          <h2>Built for listening, not clutter</h2>
+          <p>Everything stays fast, clean, and synced across every screen you use.</p>
+        </div>
+
+        <div class="feature-grid">
+          <div class="feat feat-wide">
+            <h3>Native Rust audio engine</h3>
+            <p>Decodes audio directly through <code>rodio</code>, <code>symphonia</code>, and <code>libopus</code> for lightweight memory use and crisp sound. Desktop adds gapless playback, crossfade, a 10-band EQ, reverb, and speed/pitch DSP; Android runs a tuned 48 kHz AAudio pipeline in the background with media controls and a status bar indicator.</p>
+          </div>
+
+          <div class="feat feat-wide">
+            <h3>Cross-device cloud sync</h3>
+            <p>Sign in once and keep your playlists, liked songs, listening history, profile stats, and friends synchronized between Windows, macOS, Linux, Android, and the Web — powered by Supabase with zero bloat.</p>
+          </div>
+
+          <div class="feat">
+            <h3>Universal playlist importer</h3>
+            <p>Paste a link from almost anywhere and bring your playlists straight into OpenTune.</p>
+            <div class="importer-tags" aria-label="Supported playlist platforms">
+              <span>Spotify</span>
+              <span>YouTube Music</span>
+              <span>SoundCloud</span>
+              <span>YouTube</span>
+              <span>Deezer</span>
+              <span>Amazon Music</span>
+              <span>Tidal</span>
+              <span>Anghami</span>
+              <span>iTunes</span>
+              <span>Last.fm</span>
+              <span>Yandex</span>
+            </div>
+          </div>
+
+          <div class="feat">
+            <h3>Smart home recommendations</h3>
+            <p>Dynamic rows tuned to what you actually play: Top picks, For you, Albums for you, Quick picks, Jump back in, From Community, and public Tuner's Playlists.</p>
+          </div>
+
+          <div class="feat">
+            <h3>Synced uncensored lyrics</h3>
+            <p>Automatically chooses the best lyrics source for every track and restores masked words without making you switch providers manually.</p>
+          </div>
+
+          <div class="feat">
+            <h3>Official audio over video clips</h3>
+            <p>Prioritizes official album and single releases instead of music video edits, while still letting you play regular videos and podcasts when you want them.</p>
+          </div>
+
+          <div class="feat">
+            <h3>Share to any platform</h3>
+            <p>One branded share dropdown lets you send links for OpenTune, Spotify, YouTube, or SoundCloud so friends can open them wherever they listen.</p>
+          </div>
+
+          <div class="feat">
+            <h3>Offline downloads &amp; Discord RPC</h3>
+            <p>Save tracks, albums, and playlists for offline listening, use instant search across your catalog, and show live album art on Discord (desktop).</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Open source / Updates band -->
+    <section class="section section-compact">
+      <div class="container">
+        <div class="oss-band">
+          <div>
+            <h2>Always up to date, fully open source</h2>
+            <p>OpenTune checks GitHub Releases automatically and downloads the exact installer for your operating system and CPU architecture — keeping your account, playlists, and settings intact.</p>
+          </div>
+          <div class="oss-actions">
+            <a class="btn btn-primary" href="https://github.com/Pant0x/OpenTune" target="_blank" rel="noopener noreferrer">Star on GitHub</a>
+            <a class="btn btn-secondary" href="https://ko-fi.com/pant0x" target="_blank" rel="noopener noreferrer">Support on Ko-fi</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <img src="./icon.png" alt="OpenTune" width="22" height="22" />
+        <span>OpenTune</span>
+        <span class="footer-sep">/</span>
+        <span>Apache 2.0</span>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/Pant0x/OpenTune" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/Pant0x/OpenTune/releases/latest" target="_blank" rel="noopener noreferrer">Releases</a>
+        <a href="https://opentunex.vercel.app/" target="_blank" rel="noopener noreferrer">Web App</a>
+        <a href="https://ko-fi.com/pant0x" target="_blank" rel="noopener noreferrer">Ko-fi</a>
+      </div>
+    </div>
+    <div class="container">
+      <p class="footer-note">OpenTune is an independent, unofficial open-source project and is not affiliated with YouTube, Google, Spotify, or any third-party service. Made by <a href="https://github.com/Pant0x" target="_blank" rel="noopener noreferrer">Pant0x</a>.</p>
+    </div>
+  </footer>
+
+  <div id="download-toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <script src="./app.js"></script>
+</body>
+</html>
