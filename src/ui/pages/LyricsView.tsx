@@ -31,7 +31,7 @@ import {
   VolumeMutedIcon,
   VolumeSmallIcon,
 } from "@/ui/icons";
-import type { Lyrics, LyricsAlternative, Track } from "../../datasource/types";
+import type { Lyrics, Track } from "../../datasource/types";
 import { logInternalWarn } from "../../internal/logging";
 import { getAppSetting, setAppSetting } from "../../internal/appSettings";
 import { playerController, shallowEqual, usePlayerSelector, useLibraryState } from "../../player/playerStore";
@@ -50,7 +50,6 @@ import { useLyricsFontScale } from "../settings/lyricsFontScale";
 import { useLyricsTranslationLang } from "../settings/lyricsTranslation";
 import { useLyricsDuetMode, useLyricsAdlibsMode } from "../settings/lyricsEnhancements";
 import { LinerLyricsCanvas } from "../components/lyrics/LinerLyricsCanvas";
-import { LyricsToolbar } from "../components/lyrics/LyricsToolbar";
 import {
   findActiveLineIndex,
   isSyncedLyrics,
@@ -103,7 +102,6 @@ export function LyricsView({ onClose }: LyricsViewProps) {
   const [reloadToken, setReloadToken] = useState(0);
   const [activeIndex, setActiveIndex] = useState(-1);
   const [isOnline, setIsOnline] = useState(() => navigator.onLine);
-  const [showInitialToolbar, setShowInitialToolbar] = useState(false);
   const [showPlaybackCard, setShowPlaybackCard] = useState(() => {
     try {
       return localStorage.getItem("lyrics_fullscreen_split") !== "false";
@@ -137,18 +135,6 @@ export function LyricsView({ onClose }: LyricsViewProps) {
     playerUIStore.setLyricsOpen(false);
     onClose();
   };
-
-  useEffect(() => {
-    if (!isFullscreen) {
-      setShowInitialToolbar(false);
-      return;
-    }
-    setShowInitialToolbar(true);
-    const timer = window.setTimeout(() => {
-      setShowInitialToolbar(false);
-    }, 5000);
-    return () => window.clearTimeout(timer);
-  }, [isFullscreen]);
 
   useEffect(() => {
     if (isFullscreen && typeof window !== "undefined") {
@@ -300,22 +286,6 @@ export function LyricsView({ onClose }: LyricsViewProps) {
     // Lyrics translation removed — always display original lyrics cleanly.
     setTranslations(null);
   }, [lyrics, translationLang, track?.id]);
-
-  const handleSelectProvider = useCallback((alt: LyricsAlternative) => {
-    setLyrics((prev) =>
-      prev
-        ? {
-            ...prev,
-            sourceId: alt.sourceId,
-            sourceLabel: alt.sourceLabel,
-            lines: alt.lines,
-            timing: alt.timing,
-            isWordSynced: alt.isWordSynced,
-            autoIntroOffsetSec: alt.autoIntroOffsetSec,
-          }
-        : prev,
-    );
-  }, []);
 
   const handleLineClick = useCallback((index: number) => {
     const start = linesRef.current[index]?.startTimeSec;
@@ -501,30 +471,7 @@ export function LyricsView({ onClose }: LyricsViewProps) {
       {/* Dynamic moving ambient background ("Cover Ambience") */}
       <CoverAmbienceCanvas artworkUrl={activeBackgroundUrl} className="!inset-0 !h-full !w-full" />
 
-      {/* Top Centered Floating Pill in Fullscreen Mode: visible first 5s, then hover-only */}
-      {isFullscreen && track && (
-        <div className="group/toolbar-zone fixed top-0 left-1/2 -translate-x-1/2 z-50 px-12 pt-3 pb-6">
-          <div
-            className={cn(
-              "transition-all duration-200 ease-out",
-              showInitialToolbar
-                ? "pointer-events-auto opacity-100 translate-y-0"
-                : "pointer-events-none opacity-0 -translate-y-2 group-hover/toolbar-zone:pointer-events-auto group-hover/toolbar-zone:opacity-100 group-hover/toolbar-zone:translate-y-0",
-            )}
-          >
-            <LyricsToolbar
-              track={track}
-              lyrics={lyrics}
-              hasLyrics={hasLines}
-              isSynced={isSynced}
-              offsetSec={offset}
-              onSetOffsetSec={(nextSec) => setLyricsOffsetExact(track.id, nextSec)}
-              onSelectProvider={handleSelectProvider}
-              onRefreshLyrics={() => setReloadToken((token) => token + 1)}
-            />
-          </div>
-        </div>
-      )}
+      {/* Top Centered Floating Pill in Fullscreen Mode removed so best provider is chosen automatically */}
 
       {/* Floating Controls in Fullscreen Mode */}
       {isFullscreen && (
@@ -575,34 +522,20 @@ export function LyricsView({ onClose }: LyricsViewProps) {
         {isSynced && activeIndex >= 0 ? lines[activeIndex]?.text ?? "" : ""}
       </p>
 
-      {/* Top Header: Transparent Black Bar hosting Song / Video Switcher - Hidden in Fullscreen Mode */}
+      {/* Top Header: clean Back button (lyrics provider bar removed — best provider selected automatically) */}
       {!isFullscreen && (
-        <header className="shrink-0 z-30 flex items-center justify-between gap-2 px-3 py-2 md:px-6 md:py-2.5 bg-black/60 backdrop-blur-md border-b border-white/10 shadow-sm pointer-events-auto w-full rounded-t-2xl">
-          <div className="shrink-0 flex items-center justify-start md:flex-1">
+        <header className="shrink-0 z-30 flex items-center justify-between gap-2 px-3 py-2 md:px-6 md:py-2.5 bg-black/50 backdrop-blur-md pointer-events-auto w-full">
+          <div className="shrink-0 flex items-center justify-start">
             <button
               type="button"
               onClick={handleClose}
-              className="flex items-center gap-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white/80 hover:text-white px-2.5 py-1 md:px-3.5 md:py-1.5 text-xs font-semibold border border-white/15 transition-all shadow-sm cursor-pointer hover:scale-105 active:scale-95 group select-none"
+              className="flex items-center gap-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white/85 hover:text-white px-2.5 py-1 md:px-3.5 md:py-1.5 text-xs font-semibold transition-all cursor-pointer active:scale-95 group select-none"
               aria-label="Back"
               title="Close (Esc)"
             >
               <ArrowLeftIcon size={16} className="transition-transform group-hover:-translate-x-0.5" />
               <span className="hidden sm:inline">Back</span>
             </button>
-          </div>
-          <div className="min-w-0 flex-1 flex items-center justify-start sm:justify-end gap-2 overflow-x-auto no-scrollbar px-0.5">
-            {track && (
-              <LyricsToolbar
-                track={track}
-                lyrics={lyrics}
-                hasLyrics={hasLines}
-                isSynced={isSynced}
-                offsetSec={offset}
-                onSetOffsetSec={(nextSec) => setLyricsOffsetExact(track.id, nextSec)}
-                onSelectProvider={handleSelectProvider}
-                onRefreshLyrics={() => setReloadToken((token) => token + 1)}
-              />
-            )}
           </div>
         </header>
       )}

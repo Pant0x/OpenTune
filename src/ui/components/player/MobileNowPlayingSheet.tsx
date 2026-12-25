@@ -12,10 +12,10 @@ import {
   PauseActiveIcon,
   PlayActiveIcon,
   PlaylistIcon,
-  RepeatActiveIcon,
+  RepeatIcon,
   RepeatOneActiveIcon,
   ShareIcon,
-  ShuffleActiveIcon,
+  ShuffleIcon,
   SkipNextIcon,
   SkipPreviousIcon,
 } from "@/ui/icons";
@@ -40,6 +40,7 @@ import {
   type SpotifyTrackCredits,
 } from "../../../services/SpotifyService";
 import { useTrackLyrics } from "../../hooks/useTrackLyrics";
+import { usePlayHistory } from "../../../player/playHistory";
 import { getLyricsOffset } from "../../settings/lyricsOffset";
 import { ArtistLinks } from "../ArtistLinks";
 import { CoverAmbienceCanvas } from "../CoverAmbienceCanvas";
@@ -86,6 +87,7 @@ export function MobileNowPlayingSheet({
     shallowEqual,
   );
   const libraryState = useLibraryState();
+  const playHistory = usePlayHistory();
   const { toggleTrackLike, openTrackMenu } = useTrackContextMenu();
 
   const currentTrack = state.currentTrack;
@@ -171,23 +173,37 @@ export function MobileNowPlayingSheet({
 
     void libraryController
       .getRelated(currentTrack)
-      .then((shelves) => {
-        if (!active || !Array.isArray(shelves)) return;
+      .then(async (shelves) => {
+        if (!active) return;
         const tracks: Track[] = [];
         const artists: Artist[] = [];
-        for (const shelf of shelves) {
-          for (const t of shelf.tracks ?? []) {
-            if (t.id !== currentTrack.id && !tracks.some((x) => x.id === t.id)) {
-              tracks.push(t);
+        if (Array.isArray(shelves)) {
+          for (const shelf of shelves) {
+            for (const t of shelf.tracks ?? []) {
+              if (t.id !== currentTrack.id && !tracks.some((x) => x.id === t.id)) {
+                tracks.push(t);
+              }
             }
-          }
-          for (const a of shelf.artists ?? []) {
-            if (!artists.some((x) => x.id === a.id)) {
-              artists.push(a);
+            for (const a of shelf.artists ?? []) {
+              if (!artists.some((x) => x.id === a.id)) {
+                artists.push(a);
+              }
             }
           }
         }
-        setRelatedTracks(tracks.slice(0, 8));
+        // Fallback when YT related shelves are empty so "You might also like" always populates
+        if (tracks.length === 0) {
+          try {
+            const recs = await libraryController.getRecommendations(currentTrack);
+            for (const t of recs ?? []) {
+              if (t.id !== currentTrack.id && !tracks.some((x) => x.id === t.id)) {
+                tracks.push(t);
+              }
+            }
+          } catch {}
+        }
+        if (!active) return;
+        setRelatedTracks(tracks.slice(0, 10));
         setSimilarArtists(artists.slice(0, 8));
       })
       .catch(() => {});
@@ -229,6 +245,19 @@ export function MobileNowPlayingSheet({
       queueIndex: queueState.queueWindowStart + start + offset,
     }));
   }, [queueState.queue, queueState.queueIndex, queueState.queueWindowStart]);
+
+  // Keep queue recommendations flowing continuously on mobile so the queue never runs dry
+  useEffect(() => {
+    if (!currentTrack) return;
+    if (upcomingQueue.length < 4) {
+      playerController.ensureUpcomingRecommendations();
+    }
+  }, [currentTrack?.id, upcomingQueue.length]);
+
+  const recentTracks = useMemo(
+    () => playHistory.map((entry) => entry.track).filter((t) => t.id !== currentTrack?.id).slice(0, 15),
+    [playHistory, currentTrack?.id],
+  );
 
   const handleShare = async () => {
     if (!currentTrack || !isShareableTrack(currentTrack)) return;
@@ -459,6 +488,60 @@ export function MobileNowPlayingSheet({
                   </div>
                 )}
               </div>
+
+              {/* Recently Played Section in Queue view */}
+              {recentTracks.length > 0 && (
+                <div className="flex shrink-0 flex-col gap-2 pt-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-white/60">
+                      Recently played
+                    </span>
+                    <span className="text-[11px] text-white/45">
+                      {playHistory.length} total
+                    </span>
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    {recentTracks.map((rt) => (
+                      <div
+                        key={`rec-${rt.id}`}
+                        className="flex items-center gap-2.5 rounded-xl bg-white/[0.05] p-2"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => void playerController.loadTrack(rt)}
+                          className="flex min-w-0 flex-1 items-center gap-2.5 text-left cursor-pointer"
+                        >
+                          <div className="size-10 shrink-0 overflow-hidden rounded-lg bg-white/10">
+                            <TrackArtwork
+                              artworkUrl={rt.artworkUrl || getVideoArtworkFallback(rt.id)}
+                              resolveReleaseFor={rt}
+                              size={80}
+                              iconSize={15}
+                              className="size-full object-cover"
+                            />
+                          </div>
+                          <div className="flex min-w-0 flex-1 flex-col">
+                            <span className="truncate text-[13px] font-semibold text-white">
+                              {rt.title}
+                            </span>
+                            <span className="truncate text-[11px] text-white/60">
+                              {rt.artist}
+                            </span>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => playerController.addToQueue(rt)}
+                          aria-label={`Add ${rt.title} to queue`}
+                          className="flex size-8 shrink-0 items-center justify-center rounded-full bg-white/10 text-white/80 active:scale-95 transition cursor-pointer"
+                        >
+                          <span className="text-sm leading-none">+</span>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           ) : (
             /* ── Main Spotify / YT-Music Style Now Playing Scroll View ── */
@@ -549,10 +632,10 @@ export function MobileNowPlayingSheet({
                   aria-label="Toggle shuffle"
                   className={cn(
                     "flex size-10 items-center justify-center rounded-full active:scale-95 transition cursor-pointer",
-                    state.shuffleEnabled ? "text-white" : "text-white/55",
+                    state.shuffleEnabled ? "text-white" : "text-white/50",
                   )}
                 >
-                  <ShuffleActiveIcon size={20} />
+                  <ShuffleIcon size={20} />
                 </button>
 
                 <button
@@ -588,13 +671,13 @@ export function MobileNowPlayingSheet({
                   aria-label="Cycle repeat mode"
                   className={cn(
                     "flex size-10 items-center justify-center rounded-full active:scale-95 transition cursor-pointer",
-                    repeatMode !== "in-order" ? "text-white" : "text-white/55",
+                    repeatMode !== "in-order" ? "text-white" : "text-white/50",
                   )}
                 >
                   {repeatMode === "repeat-one" ? (
                     <RepeatOneActiveIcon size={20} />
                   ) : (
-                    <RepeatActiveIcon size={20} />
+                    <RepeatIcon size={20} />
                   )}
                 </button>
               </div>
@@ -606,7 +689,7 @@ export function MobileNowPlayingSheet({
                   onClose();
                   onOpenLyrics();
                 }}
-                className="flex shrink-0 w-full flex-col gap-3 overflow-hidden rounded-2xl bg-black/35 border border-white/[0.08] p-4 text-left active:scale-[0.99] transition cursor-pointer"
+                className="flex shrink-0 w-full flex-col gap-3 overflow-hidden rounded-2xl bg-black/35 p-4 text-left active:scale-[0.99] transition cursor-pointer"
               >
                 <div className="flex items-center justify-between w-full">
                   <span className="text-base font-bold text-white">Lyrics</span>
@@ -652,7 +735,7 @@ export function MobileNowPlayingSheet({
               </button>
 
               {/* ── 2. Up Next / Queue Preview Card (Replaces TRACK DETAILS!) ── */}
-              <div className="flex shrink-0 flex-col gap-3 rounded-2xl bg-black/35 border border-white/[0.08] p-4">
+              <div className="flex shrink-0 flex-col gap-3 rounded-2xl bg-black/35 p-4">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <PlaylistIcon size={16} className="text-white/80" />
@@ -705,7 +788,7 @@ export function MobileNowPlayingSheet({
 
               {/* ── 3. Credits Card ── */}
               {(credits?.artists?.length || credits?.writers?.length || credits?.producers?.length) ? (
-                <div className="flex shrink-0 flex-col gap-3 rounded-2xl bg-black/35 border border-white/[0.08] p-4">
+                <div className="flex shrink-0 flex-col gap-3 rounded-2xl bg-black/35 p-4">
                   <span className="text-xs font-bold uppercase tracking-wider text-white/75">
                     Credits
                   </span>
@@ -775,7 +858,7 @@ export function MobileNowPlayingSheet({
                     onClose();
                     onNavigateAlbum(albumInfo);
                   }}
-                  className="flex shrink-0 items-center gap-3 rounded-2xl bg-black/35 border border-white/[0.08] p-3 text-left active:scale-[0.99] transition cursor-pointer"
+                  className="flex shrink-0 items-center gap-3 rounded-2xl bg-black/35 p-3 text-left active:scale-[0.99] transition cursor-pointer"
                 >
                   <div className="size-12 shrink-0 overflow-hidden rounded-lg bg-white/10">
                     <TrackArtwork
@@ -806,7 +889,7 @@ export function MobileNowPlayingSheet({
                       artworkUrl: artistOverview.avatarUrl || effectiveArtworkUrl,
                     });
                   }}
-                  className="shrink-0 overflow-hidden rounded-2xl bg-black/35 border border-white/[0.08] text-left active:scale-[0.99] transition cursor-pointer"
+                  className="shrink-0 overflow-hidden rounded-2xl bg-black/35 text-left active:scale-[0.99] transition cursor-pointer"
                 >
                   {(artistOverview.headerUrl || artistOverview.avatarUrl) && (
                     <div className="relative h-36 w-full overflow-hidden">
@@ -842,7 +925,7 @@ export function MobileNowPlayingSheet({
 
               {/* ── 6. You Might Also Like ── */}
               {relatedTracks.length > 0 && (
-                <div className="flex shrink-0 flex-col gap-2.5 rounded-2xl bg-black/35 border border-white/[0.08] p-4">
+                <div className="flex shrink-0 flex-col gap-2.5 rounded-2xl bg-black/35 p-4">
                   <span className="text-xs font-bold uppercase tracking-wider text-white/75">
                     You might also like
                   </span>
@@ -889,7 +972,7 @@ export function MobileNowPlayingSheet({
 
               {/* ── 7. Similar Artists ── */}
               {similarArtists.length > 0 && (
-                <div className="flex shrink-0 flex-col gap-2.5 rounded-2xl bg-black/35 border border-white/[0.08] p-4">
+                <div className="flex shrink-0 flex-col gap-2.5 rounded-2xl bg-black/35 p-4">
                   <span className="text-xs font-bold uppercase tracking-wider text-white/75">
                     Similar artists
                   </span>

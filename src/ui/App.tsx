@@ -59,6 +59,7 @@ import { TrackContextMenuProvider } from "./components/TrackContextMenu";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { PlaylistContextMenuProvider } from "./components/PlaylistContextMenu";
 import { VolumeSyncBridge } from "./components/player/VolumeSyncBridge";
+import { AndroidMediaSessionBridge } from "../lib/androidMediaBridge";
 import { MobileNowPlayingSheet } from "./components/player/MobileNowPlayingSheet";
 import { AuthModal, OPEN_AUTH_MODAL_EVENT } from "./components/AuthModal";
 import { ProfilePopupModal, type ViewedUserProfile } from "./components/ProfilePopupModal";
@@ -1983,6 +1984,7 @@ export default function App() {
       </div>
       
       <VolumeSyncBridge />
+      <AndroidMediaSessionBridge />
 
       {/*
         Fullscreen lyrics: the bar becomes a bottom overlay instead of a row that permanently

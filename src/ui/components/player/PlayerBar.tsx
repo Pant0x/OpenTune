@@ -259,11 +259,11 @@ export function PlayerBar({ onToggleLyrics, onOpenMobileNowPlaying, onToggleQueu
       <div
         style={coverAmbienceStyle}
         onClick={() => (onOpenMobileNowPlaying ? onOpenMobileNowPlaying() : onToggleLyrics())}
-        className="relative flex md:hidden shrink-0 items-center gap-2.5 overflow-hidden rounded-xl bg-zinc-900/98 text-foreground border border-white/[0.08] shadow-xl px-2.5 pt-3 pb-2 mx-2 mb-[calc(62px+max(env(safe-area-inset-bottom),10px))] cursor-pointer"
+        className="relative flex md:hidden shrink-0 items-center gap-2.5 rounded-lg bg-zinc-900/98 text-foreground shadow-xl px-2.5 pt-3.5 pb-2 mx-2 mb-[calc(62px+max(env(safe-area-inset-bottom),10px))] cursor-pointer"
       >
-        {/* Top slim interactive seek slider */}
+        {/* Top edge interactive seek slider with visible white dot thumb (not clipped by border-radius) */}
         <div
-          className="absolute inset-x-0 top-0 h-2.5 flex items-start z-10"
+          className="absolute inset-x-0 -top-1 h-4 flex items-center z-10 px-0.5"
           onClick={(e) => e.stopPropagation()}
         >
           <input
@@ -279,17 +279,17 @@ export function PlayerBar({ onToggleLyrics, onOpenMobileNowPlaying, onToggleQueu
               void playerController.seekTo(target);
             }}
             aria-label="Seek"
-            className="h-[3px] w-full cursor-pointer appearance-none bg-white/15 outline-none [&::-webkit-slider-thumb]:size-0 [&::-webkit-slider-thumb]:appearance-none [&::-moz-range-thumb]:size-0 [&::-moz-range-thumb]:border-0"
+            className="h-[3px] w-full cursor-pointer appearance-none rounded-none outline-none [&::-webkit-slider-thumb]:size-2.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:shadow [&::-moz-range-thumb]:size-2.5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-white"
             style={{
               background:
                 miniDuration > 0
-                  ? `linear-gradient(to right, #ffffff ${(Math.min(miniProgress, miniDuration) / miniDuration) * 100}%, rgba(255,255,255,0.16) ${(Math.min(miniProgress, miniDuration) / miniDuration) * 100}%)`
-                  : "rgba(255,255,255,0.14)",
+                  ? `linear-gradient(to right, #ffffff ${(Math.min(miniProgress, miniDuration) / miniDuration) * 100}%, rgba(255,255,255,0.22) ${(Math.min(miniProgress, miniDuration) / miniDuration) * 100}%)`
+                  : "rgba(255,255,255,0.20)",
             }}
           />
         </div>
 
-        <div className="size-10 shrink-0 overflow-hidden rounded-lg bg-zinc-800">
+        <div className="size-10 shrink-0 overflow-hidden rounded-md bg-zinc-800">
           <TrackArtwork
             artworkUrl={effectiveArtworkUrl}
             size={120}
@@ -313,7 +313,7 @@ export function PlayerBar({ onToggleLyrics, onOpenMobileNowPlaying, onToggleQueu
             type="button"
             onClick={() => void playerController.skipToPrevious()}
             aria-label="Previous track"
-            className="flex size-8 items-center justify-center rounded-full text-white/80 active:scale-95 transition cursor-pointer"
+            className="flex size-8 items-center justify-center rounded-full text-white/85 active:scale-95 transition cursor-pointer"
           >
             <SkipPreviousIcon size={17} />
           </button>
@@ -329,7 +329,7 @@ export function PlayerBar({ onToggleLyrics, onOpenMobileNowPlaying, onToggleQueu
             type="button"
             onClick={() => void playerController.skipToNext()}
             aria-label="Next track"
-            className="flex size-8 items-center justify-center rounded-full text-white/80 active:scale-95 transition cursor-pointer"
+            className="flex size-8 items-center justify-center rounded-full text-white/85 active:scale-95 transition cursor-pointer"
           >
             <SkipNextIcon size={17} />
           </button>

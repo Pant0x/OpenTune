@@ -1883,12 +1883,45 @@ const spotifyToYoutubeTrackCache = new Map<string, Track>();
   private refillAutomaticQueue(): void {
     if (this.queue.remainingAutomatic >= 10) return;
 
-    if (this.isPlaylistMode) {
-      return;
-    }
-
     if (this.autoplayEnabled && this.state.currentTrack) {
+      if (this.isPlaylistMode) {
+        if (this.queue.remainingAutomatic <= 3) {
+          void this.appendRecommendationsNow(this.state.currentTrack);
+        }
+        return;
+      }
       void this.primeRadioQueue(this.state.currentTrack, this.playTrackRequestId);
+    }
+  }
+
+  private isAppendingRecommendations = false;
+
+  /**
+   * Public trigger so mobile/desktop queue UIs can keep autoplay recommendations flowing
+   * whenever the upcoming queue runs low without overwriting manual tracks.
+   */
+  public ensureUpcomingRecommendations(): void {
+    if (!this.autoplayEnabled || !this.state.currentTrack) return;
+    if (this.queue.remainingAutomatic >= 6) return;
+    void this.appendRecommendationsNow(this.state.currentTrack);
+  }
+
+  private async appendRecommendationsNow(seed: Track): Promise<void> {
+    if (this.isAppendingRecommendations || !this.dataSource.getRecommendations) return;
+    this.isAppendingRecommendations = true;
+    try {
+      const recommendations = await this.getVariedRecommendations(seed);
+      if (recommendations.length === 0) return;
+      if (this.state.currentTrack?.id !== seed.id) return;
+      this.queue.appendAutomaticTracks(recommendations);
+      this.emit();
+    } catch (error) {
+      logInternalWarn("PlayerController.appendRecommendationsNow failed", {
+        seedTrackId: seed.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      this.isAppendingRecommendations = false;
     }
   }
 

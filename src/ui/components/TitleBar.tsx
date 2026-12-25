@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { cn } from "@/lib/utils";
 import { Tooltip } from "@/components/motion/tooltip";
-import { FriendActivityIcon, LoginIcon, RefreshIcon, SettingsIcon, UserIcon } from "@/ui/icons";
+import { FriendActivityIcon, HomeActiveIcon, HomeIcon, LoginIcon, RefreshIcon, SettingsIcon, UserIcon } from "@/ui/icons";
 import { logInternalError } from "../../internal/logging";
 import { isTauriEnvironment } from "../../lib/oauthService";
 import { useShowCustomWindowControls, WindowControlsButtons } from "./WindowControlsButtons";
@@ -100,7 +100,21 @@ export function TitleBar({
   };
 
   return (
-    <div className="relative z-30 flex h-auto min-h-[var(--titlebar-height)] md:h-[var(--titlebar-height)] shrink-0 items-center md:items-stretch gap-2 px-3 pt-[max(env(safe-area-inset-top),28px)] pb-2 md:gap-0 md:px-0 md:py-0 bg-shell">
+    <div className="relative z-30 flex h-auto min-h-[var(--titlebar-height)] md:h-[var(--titlebar-height)] shrink-0 items-center md:items-stretch gap-1.5 px-2.5 pt-[max(env(safe-area-inset-top),28px)] pb-2 md:gap-0 md:px-0 md:py-0 bg-shell">
+      {/* Mobile-only Home button at the top */}
+      <button
+        type="button"
+        onClick={onNavigateHome}
+        aria-label="Home"
+        aria-current={isHomeActive ? "page" : undefined}
+        className={cn(
+          "grid md:hidden size-8 shrink-0 place-items-center rounded-full transition-colors cursor-pointer",
+          isHomeActive ? "text-white bg-white/10" : "text-muted-foreground hover:text-foreground",
+        )}
+      >
+        {isHomeActive ? <HomeActiveIcon size={18} /> : <HomeIcon size={18} />}
+      </button>
+
       <button
         type="button"
         className={cn(
