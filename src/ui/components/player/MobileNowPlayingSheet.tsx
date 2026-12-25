@@ -406,6 +406,7 @@ export function MobileNowPlayingSheet({
                           <div className="size-11 shrink-0 overflow-hidden rounded-lg bg-white/10">
                             <TrackArtwork
                               artworkUrl={item.track.artworkUrl || getVideoArtworkFallback(item.track.id)}
+                              resolveReleaseFor={item.track}
                               size={100}
                               iconSize={16}
                               className="size-full object-cover"
@@ -605,7 +606,7 @@ export function MobileNowPlayingSheet({
                   onClose();
                   onOpenLyrics();
                 }}
-                className="flex w-full flex-col gap-3 overflow-hidden rounded-2xl bg-black/35 border border-white/[0.08] p-4 text-left active:scale-[0.99] transition cursor-pointer"
+                className="flex shrink-0 w-full flex-col gap-3 overflow-hidden rounded-2xl bg-black/35 border border-white/[0.08] p-4 text-left active:scale-[0.99] transition cursor-pointer"
               >
                 <div className="flex items-center justify-between w-full">
                   <span className="text-base font-bold text-white">Lyrics</span>
@@ -651,7 +652,7 @@ export function MobileNowPlayingSheet({
               </button>
 
               {/* ── 2. Up Next / Queue Preview Card (Replaces TRACK DETAILS!) ── */}
-              <div className="flex flex-col gap-3 rounded-2xl bg-black/35 border border-white/[0.08] p-4">
+              <div className="flex shrink-0 flex-col gap-3 rounded-2xl bg-black/35 border border-white/[0.08] p-4">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <PlaylistIcon size={16} className="text-white/80" />
@@ -682,6 +683,7 @@ export function MobileNowPlayingSheet({
                         <div className="size-10 shrink-0 overflow-hidden rounded-lg bg-white/10">
                           <TrackArtwork
                             artworkUrl={item.track.artworkUrl || getVideoArtworkFallback(item.track.id)}
+                            resolveReleaseFor={item.track}
                             size={80}
                             iconSize={16}
                             className="size-full object-cover"
@@ -703,7 +705,7 @@ export function MobileNowPlayingSheet({
 
               {/* ── 3. Credits Card ── */}
               {(credits?.artists?.length || credits?.writers?.length || credits?.producers?.length) ? (
-                <div className="flex flex-col gap-3 rounded-2xl bg-black/35 border border-white/[0.08] p-4">
+                <div className="flex shrink-0 flex-col gap-3 rounded-2xl bg-black/35 border border-white/[0.08] p-4">
                   <span className="text-xs font-bold uppercase tracking-wider text-white/75">
                     Credits
                   </span>
@@ -773,7 +775,7 @@ export function MobileNowPlayingSheet({
                     onClose();
                     onNavigateAlbum(albumInfo);
                   }}
-                  className="flex items-center gap-3 rounded-2xl bg-black/35 border border-white/[0.08] p-3 text-left active:scale-[0.99] transition cursor-pointer"
+                  className="flex shrink-0 items-center gap-3 rounded-2xl bg-black/35 border border-white/[0.08] p-3 text-left active:scale-[0.99] transition cursor-pointer"
                 >
                   <div className="size-12 shrink-0 overflow-hidden rounded-lg bg-white/10">
                     <TrackArtwork
@@ -804,7 +806,7 @@ export function MobileNowPlayingSheet({
                       artworkUrl: artistOverview.avatarUrl || effectiveArtworkUrl,
                     });
                   }}
-                  className="overflow-hidden rounded-2xl bg-black/35 border border-white/[0.08] text-left active:scale-[0.99] transition cursor-pointer"
+                  className="shrink-0 overflow-hidden rounded-2xl bg-black/35 border border-white/[0.08] text-left active:scale-[0.99] transition cursor-pointer"
                 >
                   {(artistOverview.headerUrl || artistOverview.avatarUrl) && (
                     <div className="relative h-36 w-full overflow-hidden">
@@ -840,7 +842,7 @@ export function MobileNowPlayingSheet({
 
               {/* ── 6. You Might Also Like ── */}
               {relatedTracks.length > 0 && (
-                <div className="flex flex-col gap-2.5 rounded-2xl bg-black/35 border border-white/[0.08] p-4">
+                <div className="flex shrink-0 flex-col gap-2.5 rounded-2xl bg-black/35 border border-white/[0.08] p-4">
                   <span className="text-xs font-bold uppercase tracking-wider text-white/75">
                     You might also like
                   </span>
@@ -887,7 +889,7 @@ export function MobileNowPlayingSheet({
 
               {/* ── 7. Similar Artists ── */}
               {similarArtists.length > 0 && (
-                <div className="flex flex-col gap-2.5 rounded-2xl bg-black/35 border border-white/[0.08] p-4">
+                <div className="flex shrink-0 flex-col gap-2.5 rounded-2xl bg-black/35 border border-white/[0.08] p-4">
                   <span className="text-xs font-bold uppercase tracking-wider text-white/75">
                     Similar artists
                   </span>
