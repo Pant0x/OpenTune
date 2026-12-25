@@ -60,6 +60,15 @@ function isNewerVersion(installed: string, candidate: string): boolean {
   return false;
 }
 
+async function getPlatformArch(): Promise<string> {
+  try {
+    const arch = await invoke<string>("app_arch");
+    return (arch || "").toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
 async function checkViaGithubApi(): Promise<UpdateInfo | null> {
   try {
     const installedVersion = await getVersion();
@@ -89,16 +98,23 @@ async function checkViaGithubApi(): Promise<UpdateInfo | null> {
     }
 
     const assets = data.assets || [];
-    const isWindows =
-      typeof navigator !== "undefined" && /Win/i.test(navigator.userAgent || navigator.platform);
-    const isMac =
-      typeof navigator !== "undefined" && /Mac/i.test(navigator.userAgent || navigator.platform);
+    const ua = typeof navigator !== "undefined" ? (navigator.userAgent || navigator.platform || "") : "";
+    const isAndroid = /Android/i.test(ua);
+    const isWindows = !isAndroid && /Win/i.test(ua);
+    const isMac = !isAndroid && /Mac/i.test(ua);
+    const arch = isMac || isAndroid ? await getPlatformArch() : "";
 
     let matchedAsset: { name: string; size: number; browser_download_url: string } | undefined;
 
-    if (isWindows) {
+    if (isAndroid) {
+      matchedAsset =
+        (arch === "x86_64"
+          ? assets.find((a) => a.name.toLowerCase().endsWith(".apk") && /x86_64|x64/.test(a.name.toLowerCase()))
+          : assets.find((a) => a.name.toLowerCase().endsWith(".apk") && /arm64|aarch64/.test(a.name.toLowerCase()))) ||
+        assets.find((a) => a.name.toLowerCase().endsWith(".apk"));
+    } else if (isWindows) {
       // 1. Setup / installer exe
-      // 2. Portable opentune.exe / OpenTune-Windows-portable.exe
+      // 2. Portable OpenTune.exe / OpenTune-Windows-portable.exe
       // 3. MSI installer
       matchedAsset =
         assets.find(
@@ -114,7 +130,11 @@ async function checkViaGithubApi(): Promise<UpdateInfo | null> {
         ) ||
         assets.find((a) => a.name.toLowerCase().endsWith(".msi"));
     } else if (isMac) {
-      matchedAsset = assets.find((a) => a.name.toLowerCase().endsWith(".dmg"));
+      const dmgs = assets.filter((a) => a.name.toLowerCase().endsWith(".dmg"));
+      const wantsIntel = arch === "x86_64" || arch === "x86";
+      matchedAsset = wantsIntel
+        ? dmgs.find((a) => /x64|x86_64|intel/i.test(a.name)) || dmgs[0]
+        : dmgs.find((a) => /aarch64|arm64/i.test(a.name)) || dmgs[0];
     } else {
       matchedAsset =
         assets.find((a) => a.name.toLowerCase().endsWith(".appimage")) ||
@@ -125,10 +145,14 @@ async function checkViaGithubApi(): Promise<UpdateInfo | null> {
     const releaseUrl =
       data.html_url || `${RELEASES_URL}/${encodeURIComponent(tagName || latestVersion)}`;
 
-    const fallbackAssetName = isWindows
+    const fallbackAssetName = isAndroid
+      ? `OpenTune_${latestVersion}_arm64.apk`
+      : isWindows
       ? `OpenTune_${latestVersion}_x64-setup.exe`
       : isMac
-      ? `OpenTune_${latestVersion}_aarch64.dmg`
+      ? arch === "x86_64"
+        ? `OpenTune_${latestVersion}_x64.dmg`
+        : `OpenTune_${latestVersion}_aarch64.dmg`
       : `OpenTune_${latestVersion}_amd64.AppImage`;
 
     const fallbackAssetUrl = `https://github.com/Pant0x/OpenTune/releases/download/${encodeURIComponent(tagName || `v${latestVersion}`)}/${fallbackAssetName}`;
@@ -140,9 +164,10 @@ async function checkViaGithubApi(): Promise<UpdateInfo | null> {
       releaseTitle: data.name || `OpenTune ${latestVersion}`,
       releaseNotes: data.body || "",
       publishedAt: data.published_at,
-      canInstall: true,
-      downloadAssetUrl: matchedAsset?.browser_download_url || fallbackAssetUrl,
-      downloadAssetName: matchedAsset?.name || fallbackAssetName,
+      // Android opens the APK download / release page in the browser rather than silently running an installer.
+      canInstall: !isAndroid,
+      downloadAssetUrl: matchedAsset?.browser_download_url || (isAndroid ? releaseUrl : fallbackAssetUrl),
+      downloadAssetName: matchedAsset?.name || (isAndroid ? undefined : fallbackAssetName),
       downloadAssetSize: matchedAsset?.size,
     };
   } catch (error) {

@@ -212,9 +212,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Located rather than hardcoded: the executable is named from the Cargo package
-          # (`Amber`), which Tauri may rename to `productName` during bundling. Globbing the
-          # one top-level exe survives either, and fails loudly if that assumption breaks.
+          # Located rather than hardcoded: globbing the one top-level exe survives renames
+          # and fails loudly if that assumption breaks.
           portable_exe=$(find src-tauri/target/release -maxdepth 1 -type f -name '*.exe' | head -n 1)
           if [ -z "$portable_exe" ]; then
             echo "No portable executable found in src-tauri/target/release" >&2
@@ -346,9 +345,9 @@ jobs:
     needs: [prepare, release]
     runs-on: ubuntu-latest
     # `winget-releaser` only *bumps* a package that already exists in microsoft/winget-pkgs; it
-    # cannot create one. `Pant0x.Amber` has never been submitted, so every run so far has stopped
-    # at "Package Pant0x.Amber does not exist in the winget-pkgs repository" — nothing to do with
-    # the release itself, which published fine each time.
+    # cannot create one. `Pant0x.OpenTune` has never been submitted, so every run so far stops
+    # at "Package does not exist in the winget-pkgs repository" — nothing to do with the
+    # release itself, which publishes fine each time.
     #
     # The initial submission is a one-off PR to microsoft/winget-pkgs; the manifest for it lives
     # in `manifests/`. This step starts working on its own once that PR is merged.

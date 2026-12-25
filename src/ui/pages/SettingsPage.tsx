@@ -124,7 +124,7 @@ import { listen } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { isTauriEnvironment, extractErrorMessage } from "../../lib/oauthService";
-import { isDesktopTauri, isMobileDevice } from "../platform";
+import { isAndroid, isDesktopTauri, isMobileDevice } from "../platform";
 import {
   checkForUpdates,
   getUpdateFailureMessage,
@@ -2002,7 +2002,7 @@ export function SettingsPage({
                       OpenTune
                     </h2>
                     <span className="text-xs font-medium text-muted-foreground">
-                      OpenTune Desktop (native)
+                      {isAndroid ? "OpenTune Android" : isDesktopTauri ? "OpenTune Desktop (native)" : "OpenTune Web"}
                     </span>
                   </div>
                 </div>
@@ -2094,7 +2094,7 @@ export function SettingsPage({
                 )}
 
                 <div className="flex items-center gap-2 pt-1">
-                  {updateResult.canInstall && (
+                  {updateResult.canInstall ? (
                     <button
                       className="rounded-full bg-primary hover:bg-primary/90 text-primary-foreground font-semibold text-xs px-5 py-2 transition shadow-md disabled:opacity-50 flex items-center gap-2 cursor-pointer"
                       type="button"
@@ -2104,11 +2104,23 @@ export function SettingsPage({
                       {updateStatus === "installing" ? (
                         <>
                           <Loader variant="spinner" size={13} />
-                          <span>Installing...</span>
+                          <span>
+                            {updateProgress?.percent !== undefined && updateProgress.percent >= 100
+                              ? "Installing..."
+                              : "Downloading..."}
+                          </span>
                         </>
                       ) : (
                         <span>Download &amp; Install Update</span>
                       )}
+                    </button>
+                  ) : (
+                    <button
+                      className="rounded-full bg-primary hover:bg-primary/90 text-primary-foreground font-semibold text-xs px-5 py-2 transition shadow-md flex items-center gap-2 cursor-pointer"
+                      type="button"
+                      onClick={() => void openUrl(updateResult.downloadAssetUrl || updateResult.releaseUrl)}
+                    >
+                      <span>Download APK</span>
                     </button>
                   )}
                   <ExternalLinkButton

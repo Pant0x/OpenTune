@@ -1987,6 +1987,16 @@ async fn download_and_install_github_update(
         asset_url, file_name
     );
 
+    #[cfg(target_os = "android")]
+    {
+        let _ = (app, asset_url, file_name);
+        return Err(CommandError {
+            message: "Download the latest APK directly from the GitHub Releases page to update on Android.".to_string(),
+        });
+    }
+
+    #[cfg(not(target_os = "android"))]
+    {
     let client = reqwest::Client::builder()
         .user_agent("OpenTune/Updater")
         .build()
@@ -2011,11 +2021,12 @@ async fn download_and_install_github_update(
 
     let total_bytes = response.content_length();
     let temp_dir = std::env::temp_dir();
-    let safe_name = if file_name.trim().is_empty() {
-        "OpenTune-update.exe".to_string()
-    } else {
-        file_name
-    };
+    let safe_name = std::path::Path::new(&file_name)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("OpenTune-update.exe")
+        .to_string();
     let dest_path = temp_dir.join(&safe_name);
 
     let mut dest_file = std::fs::File::create(&dest_path).map_err(|e| CommandError {
@@ -2164,6 +2175,14 @@ async fn download_and_install_github_update(
     }
 
     Ok(dest_str)
+    }
+}
+
+/// Returns the compile-time CPU architecture (e.g. "x86_64", "aarch64") so the updater picks
+/// the right installer on macOS (Apple Silicon vs Intel) and other multi-arch platforms.
+#[tauri::command]
+fn app_arch() -> String {
+    std::env::consts::ARCH.to_string()
 }
 
 #[tauri::command]
@@ -7124,6 +7143,7 @@ pub fn run() {
             quit_app,
             get_initial_deep_link,
             download_and_install_github_update,
+            app_arch,
             frontend_log,
             app_setting_get,
             app_settings_get_all,

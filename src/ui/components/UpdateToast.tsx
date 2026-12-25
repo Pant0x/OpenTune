@@ -115,7 +115,7 @@ export function UpdateToast({ update, onDismiss }: UpdateToastProps) {
             onClick={() => setShowNotes(!showNotes)}
             className="text-[11px] font-medium text-primary hover:underline cursor-pointer"
           >
-            {showNotes ? "Hide release notes" : "View what's new &rarr;"}
+            {showNotes ? "Hide release notes" : "View what's new →"}
           </button>
           <AnimatePresence>
             {showNotes && (
@@ -194,21 +194,31 @@ export function UpdateToast({ update, onDismiss }: UpdateToastProps) {
             <span>GitHub</span>
           </button>
 
-          <button
-            type="button"
-            disabled={installing}
-            onClick={() => void install()}
-            className="rounded-full bg-primary hover:bg-primary/90 text-primary-foreground font-semibold text-xs px-4 py-1.5 transition shadow-sm disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
-          >
-            {installing ? (
-              <>
-                <Loader variant="spinner" size={13} />
-                <span>{isFinalizing ? "Installing..." : "Downloading..."}</span>
-              </>
-            ) : (
-              <span>Download &amp; Install</span>
-            )}
-          </button>
+          {update.canInstall ? (
+            <button
+              type="button"
+              disabled={installing}
+              onClick={() => void install()}
+              className="rounded-full bg-primary hover:bg-primary/90 text-primary-foreground font-semibold text-xs px-4 py-1.5 transition shadow-sm disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
+            >
+              {installing ? (
+                <>
+                  <Loader variant="spinner" size={13} />
+                  <span>{isFinalizing ? "Installing..." : "Downloading..."}</span>
+                </>
+              ) : (
+                <span>Download &amp; Install</span>
+              )}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void openUrl(update.downloadAssetUrl || update.releaseUrl)}
+              className="rounded-full bg-primary hover:bg-primary/90 text-primary-foreground font-semibold text-xs px-4 py-1.5 transition shadow-sm flex items-center gap-1.5 cursor-pointer"
+            >
+              <span>Download APK</span>
+            </button>
+          )}
         </div>
       </div>
     </motion.div>
