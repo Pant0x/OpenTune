@@ -2,7 +2,7 @@ export const isMacOS =
   typeof navigator !== "undefined" && /Macintosh|Mac OS X/.test(navigator.userAgent);
 
 export const isLinux =
-  typeof navigator !== "undefined" && /Linux/.test(navigator.userAgent);
+  typeof navigator !== "undefined" && /Linux/.test(navigator.userAgent) && !/Android/i.test(navigator.userAgent);
 
 export const isWindows =
   typeof navigator !== "undefined" && /Windows NT/.test(navigator.userAgent);

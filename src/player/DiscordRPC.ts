@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { isMobileDevice } from "../ui/platform";
 import { logInternalDebug, logInternalWarn } from "../internal/logging";
 import {
   getDiscordArtistHeader,
@@ -133,6 +134,7 @@ export class DiscordRpcService {
    * update without anything having to notify this service.
    */
   private static get isEnabled(): boolean {
+    if (isMobileDevice) return false;
     return getDiscordPresenceEnabled();
   }
 
