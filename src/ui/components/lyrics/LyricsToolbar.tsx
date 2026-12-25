@@ -218,7 +218,7 @@ export function LyricsToolbar({
             aria-haspopup={canSwitchProvider ? "listbox" : undefined}
             aria-expanded={canSwitchProvider ? providerOpen : undefined}
             className={cn(
-              "flex h-[26px] items-center gap-[6px] rounded-[8px] border-none bg-transparent px-[8px] text-[12px] font-[500] text-white transition-all",
+              "flex h-[26px] items-center gap-1 sm:gap-[6px] rounded-[8px] border-none bg-transparent px-1 sm:px-[8px] text-[12px] font-[500] text-white transition-all",
               canSwitchProvider ? "cursor-pointer hover:bg-white/10" : "cursor-default",
             )}
             title={
@@ -232,7 +232,7 @@ export function LyricsToolbar({
                 <SyncLevelBars kind={currentProvider.syncLevel} />
               </span>
             )}
-            <span className="max-w-[130px] truncate">{currentProvider.sourceLabel}</span>
+            <span className="max-w-[78px] sm:max-w-[130px] truncate">{currentProvider.sourceLabel}</span>
             {canSwitchProvider && (
               <span className="font-mono text-[10px] text-white/50">
                 {activeIdx + 1}/{count}

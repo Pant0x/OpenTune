@@ -605,7 +605,7 @@ export function MobileNowPlayingSheet({
                   onClose();
                   onOpenLyrics();
                 }}
-                className="flex w-full flex-col gap-3 rounded-2xl bg-black/35 border border-white/[0.08] p-4 text-left active:scale-[0.99] transition cursor-pointer"
+                className="flex w-full flex-col gap-3 overflow-hidden rounded-2xl bg-black/35 border border-white/[0.08] p-4 text-left active:scale-[0.99] transition cursor-pointer"
               >
                 <div className="flex items-center justify-between w-full">
                   <span className="text-base font-bold text-white">Lyrics</span>
@@ -625,18 +625,27 @@ export function MobileNowPlayingSheet({
                     No lyrics available yet — tap to open lyrics page.
                   </span>
                 ) : (
-                  <div className="flex flex-col gap-1.5">
-                    {previewLines.map(({ line, idx }) => (
-                      <p
-                        key={idx}
-                        className={cn(
-                          "text-[15px] font-bold leading-snug transition-colors",
-                          idx === activeLyricIndex ? "text-white" : "text-white/45",
-                        )}
-                      >
-                        {line.text || "♪"}
-                      </p>
-                    ))}
+                  <div className="flex flex-col gap-1.5 w-full min-w-0">
+                    {previewLines.map(({ line, idx }) => {
+                      const displayLine =
+                        line.words && line.words.length > 0
+                          ? line.words
+                              .map((w) => w.text.trim())
+                              .filter(Boolean)
+                              .join(" ")
+                          : line.text;
+                      return (
+                        <p
+                          key={idx}
+                          className={cn(
+                            "text-[15px] font-bold leading-snug break-words transition-colors",
+                            idx === activeLyricIndex ? "text-white" : "text-white/45",
+                          )}
+                        >
+                          {displayLine || "♪"}
+                        </p>
+                      );
+                    })}
                   </div>
                 )}
               </button>
