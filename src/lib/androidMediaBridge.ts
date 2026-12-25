@@ -81,7 +81,8 @@ export function AndroidMediaSessionBridge() {
       if (!track) return;
 
       const isPlaying = state.status === "playing";
-      if (isPlaying) hasActivatedOnce = true;
+      const isLoading = state.status === "loading";
+      if (isPlaying || isLoading) hasActivatedOnce = true;
       if (!hasActivatedOnce) return;
       const artwork = track.artworkUrl || (track.id ? getVideoArtworkFallback(track.id) : "") || "";
       const durationMs = Math.max(0, Math.round((playerController.getDuration() || track.durationSec || 0) * 1000));
