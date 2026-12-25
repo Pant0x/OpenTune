@@ -605,6 +605,11 @@ fn open_device_sink(id: Option<&str>) -> Result<MixerDeviceSink, String> {
         device
     });
 
+    #[cfg(target_os = "android")]
+    if id.is_none() {
+        return open_android_sink();
+    }
+
     match device {
         Some(device) => DeviceSinkBuilder::from_device(device)
             .and_then(DeviceSinkBuilder::open_stream)
@@ -612,6 +617,25 @@ fn open_device_sink(id: Option<&str>) -> Result<MixerDeviceSink, String> {
         None => DeviceSinkBuilder::open_default_sink()
             .map_err(|error| format!("no audio output device: {error}")),
     }
+}
+
+/// Opens the Android AAudio sink tuned for smooth background music playback:
+/// 48 kHz (matches Opus + Android HAL native rate, skipping extra resampling)
+/// and a generous fixed buffer to avoid underruns/static under load.
+#[cfg(target_os = "android")]
+fn open_android_sink() -> Result<MixerDeviceSink, String> {
+    use std::num::NonZero;
+
+    let try_open = || -> Result<MixerDeviceSink, rodio::stream::DeviceSinkError> {
+        let builder = DeviceSinkBuilder::from_default_device()?
+            .with_sample_rate(NonZero::new(48_000).unwrap())
+            .with_buffer_size(rodio::cpal::BufferSize::Fixed(4096));
+        builder.open_sink_or_fallback()
+    };
+
+    try_open()
+        .or_else(|_| DeviceSinkBuilder::open_default_sink())
+        .map_err(|error| format!("no audio output device: {error}"))
 }
 
 fn find_output_device(id: &str) -> Option<rodio::Device> {

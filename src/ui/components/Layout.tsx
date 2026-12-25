@@ -540,7 +540,7 @@ export function Layout({
               )}
             >
               <div
-                className="h-full w-full pt-[max(env(safe-area-inset-top),28px)] pb-[max(env(safe-area-inset-bottom),12px)] md:pt-0 md:pb-0 md:w-[var(--right-panel-w)]"
+                className="h-full w-full pt-[max(env(safe-area-inset-top),38px)] pb-[max(env(safe-area-inset-bottom),12px)] md:pt-0 md:pb-0 md:w-[var(--right-panel-w)]"
                 style={{ ["--right-panel-w" as string]: `${rightPanelWidth}px` }}
               >
                 {rightPanel}

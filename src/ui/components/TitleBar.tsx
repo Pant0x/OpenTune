@@ -100,7 +100,7 @@ export function TitleBar({
   };
 
   return (
-    <div className="relative z-30 flex h-auto min-h-[var(--titlebar-height)] md:h-[var(--titlebar-height)] shrink-0 items-center md:items-stretch gap-1.5 px-2.5 pt-[max(env(safe-area-inset-top),28px)] pb-2 md:gap-0 md:px-0 md:py-0 bg-shell">
+    <div className="relative z-30 flex h-auto min-h-[var(--titlebar-height)] md:h-[var(--titlebar-height)] shrink-0 items-center md:items-stretch gap-1.5 px-2.5 pt-[max(env(safe-area-inset-top),38px)] pb-2 md:gap-0 md:px-0 md:py-0 bg-shell">
       {/* Mobile-only Home button at the top */}
       <button
         type="button"
