@@ -1348,8 +1348,8 @@ export function ProfilePopupModal({
               )}
 
               {/* Header */}
-              <div className="flex flex-wrap items-start justify-between gap-4 border-b border-white/[0.06] bg-white/[0.02] px-6 py-5">
-                <div className="flex items-center gap-4 min-w-0">
+              <div className="relative flex flex-wrap items-start justify-between gap-3 md:gap-4 border-b border-white/[0.06] bg-white/[0.02] px-4 py-4 md:px-6 md:py-5">
+                <div className="flex items-center gap-3.5 md:gap-4 min-w-0 pr-8 md:pr-0">
                   <div ref={statusPickerRef} className="relative shrink-0">
                     {isOwnProfile ? (
                       <button
@@ -1363,6 +1363,7 @@ export function ProfilePopupModal({
                           <img
                             src={avatarUrl}
                             alt={displayName}
+                            referrerPolicy="no-referrer"
                             onError={() => setAvatarFailed(true)}
                             className="size-16 rounded-2xl object-cover ring-1 ring-white/10 transition group-hover/avatar:brightness-90"
                           />
@@ -1384,6 +1385,7 @@ export function ProfilePopupModal({
                           <img
                             src={avatarUrl}
                             alt={displayName}
+                            referrerPolicy="no-referrer"
                             onError={() => setAvatarFailed(true)}
                             className="size-16 rounded-2xl object-cover ring-1 ring-white/10"
                           />
@@ -1438,8 +1440,8 @@ export function ProfilePopupModal({
                   </div>
                 </div>
 
-                <div className="flex flex-col items-end gap-2">
-                  <div className="flex items-center gap-2">
+                <div className="flex w-full flex-wrap items-center gap-2 md:w-auto md:flex-col md:items-end">
+                  <div className="flex flex-wrap items-center gap-2">
                     {discordTag && (
                       <button
                         type="button"
@@ -1466,7 +1468,7 @@ export function ProfilePopupModal({
                       type="button"
                       onClick={onClose}
                       aria-label="Close profile"
-                      className="grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-white/10 hover:text-foreground transition cursor-pointer"
+                      className="absolute right-3 top-3 md:static grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-white/10 hover:text-foreground transition cursor-pointer"
                     >
                       <CloseIcon size={16} />
                     </button>

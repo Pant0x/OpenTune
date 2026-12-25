@@ -22,7 +22,11 @@ export function useShowCustomWindowControls(): boolean {
     isTilingWindowManager,
     () => false,
   );
+  const isMobileOs =
+    typeof navigator !== "undefined" &&
+    /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
   return (
+    !isMobileOs &&
     isTauriEnvironment() &&
     !nativeWindowControls &&
     (!isLinux || !tilingWindowManager || forceWindowControls)

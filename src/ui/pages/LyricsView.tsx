@@ -577,20 +577,20 @@ export function LyricsView({ onClose }: LyricsViewProps) {
 
       {/* Top Header: Transparent Black Bar hosting Song / Video Switcher - Hidden in Fullscreen Mode */}
       {!isFullscreen && (
-        <header className="shrink-0 z-30 flex items-center justify-between px-6 py-2.5 bg-black/60 backdrop-blur-md border-b border-white/10 shadow-sm pointer-events-auto w-full rounded-t-2xl">
-          <div className="flex-1 flex items-center justify-start">
+        <header className="shrink-0 z-30 flex items-center justify-between gap-2 px-3 py-2 md:px-6 md:py-2.5 bg-black/60 backdrop-blur-md border-b border-white/10 shadow-sm pointer-events-auto w-full rounded-t-2xl">
+          <div className="shrink-0 flex items-center justify-start md:flex-1">
             <button
               type="button"
               onClick={handleClose}
-              className="flex items-center gap-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white/80 hover:text-white px-3.5 py-1.5 text-xs font-semibold border border-white/15 transition-all shadow-sm cursor-pointer hover:scale-105 active:scale-95 group select-none"
+              className="flex items-center gap-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white/80 hover:text-white px-2.5 py-1 md:px-3.5 md:py-1.5 text-xs font-semibold border border-white/15 transition-all shadow-sm cursor-pointer hover:scale-105 active:scale-95 group select-none"
               aria-label="Back"
               title="Close (Esc)"
             >
               <ArrowLeftIcon size={16} className="transition-transform group-hover:-translate-x-0.5" />
-              <span>Back</span>
+              <span className="hidden sm:inline">Back</span>
             </button>
           </div>
-          <div className="flex-1 flex items-center justify-end gap-2">
+          <div className="min-w-0 flex-1 flex items-center justify-end gap-2 overflow-x-auto no-scrollbar">
             {track && (
               <LyricsToolbar
                 track={track}

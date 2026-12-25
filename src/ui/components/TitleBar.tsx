@@ -182,7 +182,7 @@ export function TitleBar({
         groups. They render regardless of the native-controls setting, since on Linux/native
         chrome the window buttons disappear but these still belong here.
       */}
-      <div className="flex shrink-0 items-center gap-1 px-2" aria-label="App actions">
+      <div className="flex shrink-0 items-center gap-0.5 md:gap-1 px-0.5 md:px-2" aria-label="App actions">
         {/* Integration toggles */}
         {notificationsVisible && (
           <NotificationsPanel signedIn={libraryState.status === "ready"} />
@@ -219,12 +219,26 @@ export function TitleBar({
             </button>
           </Tooltip>
         )}
-        {downloadsVisible && <DownloadsPanel onOpenDownloads={onOpenDownloads} />}
+        {downloadsVisible && (
+          <div className="hidden md:flex items-center">
+            <DownloadsPanel onOpenDownloads={onOpenDownloads} />
+          </div>
+        )}
+
+        {/* Mobile-only settings shortcut (Profile lives in the bottom nav on mobile) */}
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          aria-label="Settings"
+          className="grid md:hidden size-8 place-items-center rounded-full text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring cursor-pointer"
+        >
+          <SettingsIcon size={18} />
+        </button>
 
         {/* Only once signed in: an avatar that opens nothing is worse than no avatar. The
             panel is portalled because the title bar clips its children. */}
-        {/* Always present, signed in or not: when signed out it is the way *in*, so hiding
-            it would leave the toolbar with no account affordance at all. */}
+        {/* Always present on desktop, signed in or not (mobile uses the bottom nav Profile tab). */}
+        <div className="hidden md:flex items-center">
         <FloatingPanel
           open={isAccountPanelOpen}
           onOpenChange={setIsAccountPanelOpen}
@@ -342,6 +356,7 @@ export function TitleBar({
             </div>
           )}
         </FloatingPanel>
+        </div>
       
       {/* Auth Modal */}
       <AuthModal
@@ -352,10 +367,10 @@ export function TitleBar({
       </div>
 
       {showCustomWindowControls && (
-        <span className="my-3 w-px shrink-0 bg-border" aria-hidden="true" />
+        <span className="hidden md:block my-3 w-px shrink-0 bg-border" aria-hidden="true" />
       )}
 
-      <WindowControlsButtons />
+      <WindowControlsButtons className="hidden md:flex" />
     </div>
   );
 }
