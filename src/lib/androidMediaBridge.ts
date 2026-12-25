@@ -29,12 +29,19 @@ declare global {
 export function AndroidMediaSessionBridge() {
   useEffect(() => {
     const handleAction = (action: string) => {
+      if (action.startsWith("seek:")) {
+        const sec = Number(action.slice(5));
+        if (Number.isFinite(sec) && sec >= 0) {
+          void playerController.seekTo(sec);
+        }
+        return;
+      }
       switch (action) {
         case "play":
           void playerController.play();
           break;
         case "pause":
-          playerController.pause();
+          void playerController.pause();
           break;
         case "next":
           void playerController.skipToNext();
@@ -67,12 +74,15 @@ export function AndroidMediaSessionBridge() {
     }
 
     let lastKey = "";
+    let hasActivatedOnce = false;
     const pushState = () => {
       const state = playerController.getState();
       const track = state.currentTrack;
       if (!track) return;
 
       const isPlaying = state.status === "playing";
+      if (isPlaying) hasActivatedOnce = true;
+      if (!hasActivatedOnce) return;
       const artwork = track.artworkUrl || (track.id ? getVideoArtworkFallback(track.id) : "") || "";
       const durationMs = Math.max(0, Math.round((playerController.getDuration() || track.durationSec || 0) * 1000));
       const positionMs = Math.max(0, Math.round((playerController.getCurrentTime() || 0) * 1000));

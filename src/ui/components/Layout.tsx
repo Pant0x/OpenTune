@@ -345,7 +345,7 @@ export function Layout({
             "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
             fullBleedContent
               ? "p-0 gap-0 rounded-none bg-black"
-              : "p-0 gap-0 rounded-none border-0 bg-background md:rounded-[14px] md:border md:border-white/[0.06]",
+              : "p-0 gap-0 mx-1.5 rounded-2xl border-0 bg-background md:mx-0 md:rounded-[14px] md:border md:border-white/[0.06]",
           )}
         >
           {/*
