@@ -590,7 +590,7 @@ export function LyricsView({ onClose }: LyricsViewProps) {
               <span className="hidden sm:inline">Back</span>
             </button>
           </div>
-          <div className="min-w-0 flex-1 flex items-center justify-end gap-2 overflow-x-auto no-scrollbar">
+          <div className="min-w-0 flex-1 flex items-center justify-start sm:justify-end gap-2 overflow-x-auto no-scrollbar px-0.5">
             {track && (
               <LyricsToolbar
                 track={track}

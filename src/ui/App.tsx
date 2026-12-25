@@ -59,6 +59,7 @@ import { TrackContextMenuProvider } from "./components/TrackContextMenu";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { PlaylistContextMenuProvider } from "./components/PlaylistContextMenu";
 import { VolumeSyncBridge } from "./components/player/VolumeSyncBridge";
+import { MobileNowPlayingSheet } from "./components/player/MobileNowPlayingSheet";
 import { AuthModal, OPEN_AUTH_MODAL_EVENT } from "./components/AuthModal";
 import { ProfilePopupModal, type ViewedUserProfile } from "./components/ProfilePopupModal";
 import { AlbumNavigationProvider, ArtistNavigationProvider, SongNavigationProvider } from "./components/ArtistLinks";
@@ -1247,6 +1248,7 @@ export default function App() {
   }, []);
 
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
+  const [isMobileNowPlayingOpen, setIsMobileNowPlayingOpen] = useState(false);
   const [viewedProfile, setViewedProfile] = useState<ViewedUserProfile | null>(null);
 
   const handleOpenProfile = () => {
@@ -1708,6 +1710,7 @@ export default function App() {
           sidebarWidth={sidebarWidth}
           onSidebarWidthChange={handleSidebarWidthChange}
           activeView={currentView.view}
+          isLikedActive={currentView.view === "playlist" && currentView.playlist?.id === "LM"}
           onNavigateHome={handleNavigateHome}
           onNavigateAlbum={handleNavigateAlbum}
           onNavigatePlaylist={handleNavigatePlaylist}
@@ -2000,6 +2003,7 @@ export default function App() {
           <ErrorBoundary label="Playback controls">
             <PlayerBar
               onToggleLyrics={handleToggleLyrics}
+              onOpenMobileNowPlaying={() => setIsMobileNowPlayingOpen(true)}
               onToggleQueue={handleToggleQueue}
               isQueueOpen={playerUIState.isQueueOpen}
               onConnectionRestored={handleConnectionRestored}
@@ -2012,6 +2016,7 @@ export default function App() {
           <ErrorBoundary label="Playback controls">
             <PlayerBar
               onToggleLyrics={handleToggleLyrics}
+              onOpenMobileNowPlaying={() => setIsMobileNowPlayingOpen(true)}
               onToggleQueue={handleToggleQueue}
               isQueueOpen={playerUIState.isQueueOpen}
               onConnectionRestored={handleConnectionRestored}
@@ -2100,6 +2105,13 @@ export default function App() {
           />
         )}
       </AnimatePresence> */}
+      <MobileNowPlayingSheet
+        isOpen={isMobileNowPlayingOpen}
+        onClose={() => setIsMobileNowPlayingOpen(false)}
+        onOpenLyrics={() => playerUIStore.setLyricsOpen(true)}
+        onNavigateArtist={(artist) => handleNavigateArtist(artist)}
+        onNavigateAlbum={(album) => handleNavigateAlbum(album)}
+      />
       <ProfilePopupModal
         isOpen={isProfileModalOpen}
         viewedProfile={viewedProfile}

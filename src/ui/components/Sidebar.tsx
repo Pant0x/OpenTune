@@ -25,6 +25,7 @@ interface SidebarProps {
   isResizing?: boolean;
   onWidthChange: (width: number) => void;
   activeView?: string;
+  isLikedActive?: boolean;
   onNavigateHome?: () => void;
   onNavigateAlbum: (album: Album) => void;
   onNavigatePlaylist: (playlist: Playlist) => void;
@@ -49,6 +50,7 @@ interface SidebarProps {
  */
 export function Sidebar({
   activeView,
+  isLikedActive = false,
   onNavigateHome,
   onNavigatePlaylist,
   onNavigateHistory,
@@ -296,7 +298,7 @@ export function Sidebar({
       {/* Native Mobile Bottom Navigation Bar */}
       <nav
         aria-label="Mobile navigation"
-        className="fixed inset-x-0 bottom-0 z-40 flex md:hidden items-center justify-around border-t border-white/[0.08] bg-zinc-950/95 px-2 pt-2 pb-[max(env(safe-area-inset-bottom),10px)] backdrop-blur-xl"
+        className="fixed inset-x-0 bottom-0 z-40 flex md:hidden items-center justify-around border-t border-white/[0.08] bg-zinc-950/98 px-2 pt-2 pb-[max(env(safe-area-inset-bottom),10px)]"
       >
         <button
           type="button"
@@ -304,7 +306,7 @@ export function Sidebar({
           aria-current={isHomeActive ? "page" : undefined}
           className={cn(
             "flex flex-col items-center gap-0.5 rounded-xl px-3 py-1 text-[10px] font-medium transition-colors cursor-pointer",
-            isHomeActive ? "text-primary" : "text-muted-foreground",
+            isHomeActive ? "text-white" : "text-muted-foreground",
           )}
         >
           {isHomeActive ? <HomeActiveIcon size={21} /> : <HomeIcon size={21} />}
@@ -317,7 +319,7 @@ export function Sidebar({
           aria-current={isLibraryActive ? "page" : undefined}
           className={cn(
             "flex flex-col items-center gap-0.5 rounded-xl px-3 py-1 text-[10px] font-medium transition-colors cursor-pointer",
-            isLibraryActive ? "text-primary" : "text-muted-foreground",
+            isLibraryActive ? "text-white" : "text-muted-foreground",
           )}
         >
           {isLibraryActive ? <BookmarkActiveIcon size={20} /> : <BookmarkIcon size={20} />}
@@ -327,14 +329,20 @@ export function Sidebar({
         <button
           type="button"
           onClick={handleOpenLikedSongs}
-          className="flex flex-col items-center gap-0.5 rounded-xl px-3 py-1 text-[10px] font-medium text-muted-foreground transition-colors cursor-pointer"
+          aria-current={isLikedActive ? "page" : undefined}
+          className={cn(
+            "flex flex-col items-center gap-0.5 rounded-xl px-3 py-1 text-[10px] font-medium transition-colors cursor-pointer",
+            isLikedActive ? "text-white" : "text-muted-foreground",
+          )}
         >
           <svg
             width="20"
             height="20"
             viewBox="0 0 24 24"
-            fill="currentColor"
-            className="text-red-400"
+            fill={isLikedActive ? "currentColor" : "none"}
+            stroke="currentColor"
+            strokeWidth={isLikedActive ? "1.6" : "1.9"}
+            strokeLinejoin="round"
             aria-hidden="true"
           >
             <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" />

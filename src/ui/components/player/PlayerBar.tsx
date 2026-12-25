@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { SpinnerSteps } from "@/components/motion/loader";
 import { cn } from "@/lib/utils";
-import { MaximizeSquareMinimalisticIcon, PauseActiveIcon, PlayActiveIcon, SidebarMinimalisticIcon, SkipNextIcon } from "@/ui/icons";
+import { MaximizeSquareMinimalisticIcon, PauseActiveIcon, PlayActiveIcon, SidebarMinimalisticIcon, SkipNextIcon, SkipPreviousIcon } from "@/ui/icons";
 import { TrackArtwork } from "../TrackArtwork";
 import { tauriFetch } from "../../../datasource/youtube/tauriFetch";
 import { isTauriEnvironment } from "../../../lib/oauthService";
@@ -25,6 +25,7 @@ import { useResolvedTheme } from "../../settings/theme";
 
 interface PlayerBarProps {
   onToggleLyrics: () => void;
+  onOpenMobileNowPlaying?: () => void;
   onToggleQueue: () => void;
   isQueueOpen: boolean;
   onConnectionRestored: () => Promise<void>;
@@ -42,7 +43,7 @@ const CONNECTION_CHECK_URLS = [
   "https://cp.cloudflare.com/generate_204",
 ];
 
-export function PlayerBar({ onToggleLyrics, onToggleQueue: _onToggleQueue, isQueueOpen: _isQueueOpen, onConnectionRestored, handlePlayerBarClick: _handlePlayerBarClick }: PlayerBarProps) {
+export function PlayerBar({ onToggleLyrics, onOpenMobileNowPlaying, onToggleQueue: _onToggleQueue, isQueueOpen: _isQueueOpen, onConnectionRestored, handlePlayerBarClick: _handlePlayerBarClick }: PlayerBarProps) {
   const currentTrack = usePlayerSelector((player) => player.currentTrack);
   const isTrackPlaying = usePlayerSelector((player) => player.status === "playing");
   const playerUIState = usePlayerUIState();
@@ -85,6 +86,22 @@ export function PlayerBar({ onToggleLyrics, onToggleQueue: _onToggleQueue, isQue
 
   const [isOnline, setIsOnline] = useState(() => navigator.onLine);
   const [isCheckingConnection, setIsCheckingConnection] = useState(false);
+  const [miniProgress, setMiniProgress] = useState(0);
+  const [miniDuration, setMiniDuration] = useState(0);
+
+  // Lightweight progress polling for the mobile mini-player top seek slider (4Hz when playing)
+  useEffect(() => {
+    const sync = () => {
+      const dur = playerController.getDuration() || 0;
+      const pos = playerController.getCurrentTime() || 0;
+      setMiniDuration(dur);
+      setMiniProgress(pos);
+    };
+    sync();
+    if (!isTrackPlaying) return;
+    const id = window.setInterval(sync, 250);
+    return () => window.clearInterval(id);
+  }, [isTrackPlaying, currentTrack?.id]);
  
   const connectionCheckRef = useRef<Promise<boolean> | null>(null);
   const wasOfflineRef = useRef(!navigator.onLine);
@@ -241,14 +258,42 @@ export function PlayerBar({ onToggleLyrics, onToggleQueue: _onToggleQueue, isQue
 
       <div
         style={coverAmbienceStyle}
-        onClick={() => onToggleLyrics()}
-        className="flex md:hidden shrink-0 items-center gap-3 rounded-xl bg-zinc-900/95 text-foreground border border-white/[0.08] shadow-xl px-2.5 py-2 mx-2 mb-[calc(62px+max(env(safe-area-inset-bottom),10px))] cursor-pointer"
+        onClick={() => (onOpenMobileNowPlaying ? onOpenMobileNowPlaying() : onToggleLyrics())}
+        className="relative flex md:hidden shrink-0 items-center gap-2.5 overflow-hidden rounded-xl bg-zinc-900/98 text-foreground border border-white/[0.08] shadow-xl px-2.5 pt-3 pb-2 mx-2 mb-[calc(62px+max(env(safe-area-inset-bottom),10px))] cursor-pointer"
       >
-        <div className="size-11 shrink-0 overflow-hidden rounded-lg bg-zinc-800">
+        {/* Top slim interactive seek slider */}
+        <div
+          className="absolute inset-x-0 top-0 h-2.5 flex items-start z-10"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <input
+            type="range"
+            min={0}
+            max={miniDuration > 0 ? miniDuration : 100}
+            step={0.5}
+            value={miniDuration > 0 ? Math.min(miniProgress, miniDuration) : 0}
+            disabled={miniDuration <= 0}
+            onChange={(e) => {
+              const target = Number(e.target.value);
+              setMiniProgress(target);
+              void playerController.seekTo(target);
+            }}
+            aria-label="Seek"
+            className="h-[3px] w-full cursor-pointer appearance-none bg-white/15 outline-none [&::-webkit-slider-thumb]:size-0 [&::-webkit-slider-thumb]:appearance-none [&::-moz-range-thumb]:size-0 [&::-moz-range-thumb]:border-0"
+            style={{
+              background:
+                miniDuration > 0
+                  ? `linear-gradient(to right, #ffffff ${(Math.min(miniProgress, miniDuration) / miniDuration) * 100}%, rgba(255,255,255,0.16) ${(Math.min(miniProgress, miniDuration) / miniDuration) * 100}%)`
+                  : "rgba(255,255,255,0.14)",
+            }}
+          />
+        </div>
+
+        <div className="size-10 shrink-0 overflow-hidden rounded-lg bg-zinc-800">
           <TrackArtwork
             artworkUrl={effectiveArtworkUrl}
             size={120}
-            iconSize={20}
+            iconSize={18}
             className="size-full object-cover"
           />
         </div>
@@ -261,9 +306,17 @@ export function PlayerBar({ onToggleLyrics, onToggleQueue: _onToggleQueue, isQue
           </span>
         </div>
         <div
-          className="flex shrink-0 items-center gap-1"
+          className="flex shrink-0 items-center gap-0.5"
           onClick={(e) => e.stopPropagation()}
         >
+          <button
+            type="button"
+            onClick={() => void playerController.skipToPrevious()}
+            aria-label="Previous track"
+            className="flex size-8 items-center justify-center rounded-full text-white/80 active:scale-95 transition cursor-pointer"
+          >
+            <SkipPreviousIcon size={17} />
+          </button>
           <button
             type="button"
             onClick={() => void playerController.togglePlayPause()}
@@ -276,9 +329,9 @@ export function PlayerBar({ onToggleLyrics, onToggleQueue: _onToggleQueue, isQue
             type="button"
             onClick={() => void playerController.skipToNext()}
             aria-label="Next track"
-            className="flex size-9 items-center justify-center rounded-full text-white/85 active:scale-95 transition cursor-pointer"
+            className="flex size-8 items-center justify-center rounded-full text-white/80 active:scale-95 transition cursor-pointer"
           >
-            <SkipNextIcon size={18} />
+            <SkipNextIcon size={17} />
           </button>
         </div>
       </div>

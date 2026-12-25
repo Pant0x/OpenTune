@@ -7,6 +7,19 @@ export const isLinux =
 export const isWindows =
   typeof navigator !== "undefined" && /Windows NT/.test(navigator.userAgent);
 
+export const isAndroid =
+  typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
+
+export const isIOS =
+  typeof navigator !== "undefined" && /iPhone|iPad|iPod/i.test(navigator.userAgent);
+
+export const isMobileDevice = isAndroid || isIOS;
+
+export const isDesktopTauri =
+  typeof window !== "undefined" &&
+  ("__TAURI_INTERNALS__" in window || "__TAURI__" in window) &&
+  !isMobileDevice;
+
 /**
  * Compositors that tile windows and handle close/minimize/maximize themselves, so an
  * app-drawn set of window buttons would be dead weight. Detected from `XDG_CURRENT_DESKTOP`.

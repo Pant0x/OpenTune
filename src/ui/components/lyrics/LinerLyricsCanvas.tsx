@@ -4,6 +4,12 @@ import type { LyricLine, Lyrics } from "../../../datasource/types";
 import type { DuetAlignment } from "../../pages/lyricsTiming";
 import { cleanAdlibBrackets, isRtlText, parseLyricTokens, unmaskProfanity } from "../../pages/lyricsTiming";
 import { computeEffectiveRates, getAudioEffectsState } from "../../settings/audioEffects";
+import { isMobileDevice } from "../../platform";
+
+const getCanvasDpr = () => {
+  const raw = window.devicePixelRatio || 1;
+  return isMobileDevice ? Math.min(raw, 1.5) : raw;
+};
 
 // =============================================================================
 // LINER 1:1 CANVAS LYRICS ENGINE
@@ -394,7 +400,7 @@ function drawToken(
   ctx.fillText(text, posTok.x, y);
   if (!draw || draw.opacity <= 0 || draw.clear <= 0) return;
 
-  if (draw.glowRem >= 0.04) {
+  if (!isMobileDevice && draw.glowRem >= 0.04) {
     const blur = Math.min(24, draw.glowRem * remPx * dpr);
     if (draw.solid < 1 && drawGlowingGradientToken(ctx, dpr, rtl, posTok, draw, y, blur)) return;
     ctx.save();
@@ -1059,7 +1065,7 @@ export function LinerLyricsCanvas({
 
     let width = 0;
     let height = 0;
-    let dpr = window.devicePixelRatio || 1;
+    let dpr = getCanvasDpr();
     let lines: LinerLine[] = [];
     let layouts: LineLayout[] = [];
     let timed = true;
@@ -1474,7 +1480,7 @@ export function LinerLyricsCanvas({
     };
 
     const resize = () => {
-      dpr = window.devicePixelRatio || 1;
+      dpr = getCanvasDpr();
       const rect = host.getBoundingClientRect();
       const leftPx = Math.round(rect.left * dpr);
       const topPx = Math.round(rect.top * dpr);

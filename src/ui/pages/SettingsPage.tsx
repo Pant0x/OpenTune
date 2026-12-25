@@ -124,6 +124,7 @@ import { listen } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { isTauriEnvironment, extractErrorMessage } from "../../lib/oauthService";
+import { isDesktopTauri, isMobileDevice } from "../platform";
 import {
   checkForUpdates,
   getUpdateFailureMessage,
@@ -333,7 +334,7 @@ function SettingRow({
   return (
     <div
       className={cn(
-        "flex items-start justify-between gap-6 py-2.5",
+        "flex flex-col sm:flex-row sm:items-start justify-between gap-2.5 sm:gap-6 py-3 sm:py-2.5",
         disabled && "pointer-events-none opacity-50",
       )}
     >
@@ -342,10 +343,10 @@ function SettingRow({
           {title}
         </span>
         {description ? (
-          <span className="text-sm text-muted-foreground">{description}</span>
+          <span className="text-xs sm:text-sm text-muted-foreground">{description}</span>
         ) : null}
       </span>
-      <span className="flex shrink-0 items-center gap-2 pt-0.5">{children(labelId)}</span>
+      <span className="flex shrink-0 flex-wrap items-center gap-2 pt-0.5">{children(labelId)}</span>
     </div>
   );
 }
@@ -704,6 +705,7 @@ export function SettingsPage({
 
 
   const [activeTab, setActiveTab] = useState<SettingsTab>("account");
+  const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
   const t = useT();
   const TAB_LABEL_KEYS: Partial<Record<SettingsTab, TranslationKey>> = {
     account: "settings.tabAccount",
@@ -951,6 +953,9 @@ export function SettingsPage({
   const filteredSettingsGroups = SETTINGS_GROUPS.map((group) => ({
     ...group,
     items: group.items.filter((item) => {
+      // Platform-independent settings: hide desktop-only tabs on Android/iOS & Web
+      if (isMobileDevice && (item.id === "shortcuts" || item.id === "discord")) return false;
+      if (!isDesktopTauri && item.id === "discord") return false;
       if (!normalizedSettingsSearch) return true;
       return (
         item.label.toLowerCase().includes(normalizedSettingsSearch)
@@ -1206,29 +1211,59 @@ export function SettingsPage({
   };
 
   return (
-    <main className="flex min-h-0 flex-1 flex-col gap-7">
-      <header className="sticky -top-1 z-30 flex flex-wrap items-start justify-between gap-x-6 gap-y-3 -mx-4 px-4 pt-2 pb-4 bg-background/95 backdrop-blur-md border-b border-border/40 shadow-xs">
-        <div className="flex flex-col gap-1.5">
+    <main className="flex min-h-0 flex-1 flex-col gap-5 md:gap-7">
+      <header className="sticky -top-1 z-30 flex flex-wrap items-start justify-between gap-x-6 gap-y-2 -mx-3 md:-mx-4 px-3 md:px-4 pt-2 pb-3 md:pb-4 bg-background/95 backdrop-blur-md border-b border-border/40 shadow-xs">
+        <div className="flex flex-col gap-1">
           <div className="flex items-center gap-3">
+            {mobileDetailOpen ? (
+              <button
+                type="button"
+                onClick={() => setMobileDetailOpen(false)}
+                className="flex md:hidden size-9 items-center justify-center rounded-full bg-card hover:bg-card/80 border border-border/50 text-foreground transition-all active:scale-95 cursor-pointer shadow-xs"
+                title="Back to Settings"
+                aria-label="Back to Settings"
+              >
+                <ArrowLeftIcon size={18} />
+              </button>
+            ) : onNavigateBack ? (
+              <button
+                type="button"
+                onClick={onNavigateBack}
+                className="flex md:hidden size-9 items-center justify-center rounded-full bg-card hover:bg-card/80 border border-border/50 text-foreground transition-all active:scale-95 cursor-pointer shadow-xs"
+                title="Go back"
+                aria-label="Go back"
+              >
+                <ArrowLeftIcon size={18} />
+              </button>
+            ) : null}
             {onNavigateBack && (
               <button
                 type="button"
                 onClick={onNavigateBack}
-                className="flex size-9 items-center justify-center rounded-full bg-card hover:bg-card/80 border border-border/50 text-foreground transition-all hover:scale-105 active:scale-95 cursor-pointer shadow-xs"
+                className="hidden md:flex size-9 items-center justify-center rounded-full bg-card hover:bg-card/80 border border-border/50 text-foreground transition-all hover:scale-105 active:scale-95 cursor-pointer shadow-xs"
                 title="Go back"
                 aria-label="Go back"
               >
                 <ArrowLeftIcon size={18} />
               </button>
             )}
-            <h1>{t("settings.title")}</h1>
+            <h1 className="text-xl md:text-3xl font-bold">
+              {mobileDetailOpen ? (
+                <span className="md:hidden">
+                  {SETTINGS_GROUPS.flatMap((g) => g.items).find((i) => i.id === activeTab)?.label ?? t("settings.title")}
+                </span>
+              ) : null}
+              <span className={mobileDetailOpen ? "hidden md:inline" : ""}>{t("settings.title")}</span>
+            </h1>
           </div>
-          <p className="text-sm text-muted-foreground">
-            {t("settings.subtitle")}
+          <p className={cn("text-xs md:text-sm text-muted-foreground", mobileDetailOpen && "hidden md:block")}>
+            {isMobileDevice
+              ? "Manage your account, playback, appearance, and storage."
+              : t("settings.subtitle")}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className={cn("flex flex-wrap items-center gap-2", mobileDetailOpen && "hidden md:flex")}>
           <ExternalLinkButton
             icon={<BugIcon size={16} aria-hidden="true" />}
             label={t("settings.reportIssue")}
@@ -1237,9 +1272,14 @@ export function SettingsPage({
         </div>
       </header>
 
-      {/* Grouped sidebar navigation matching Image 3: search at top, categorized tabs, pinned profile pill */}
-      <div className="flex min-h-0 flex-1 items-start gap-8">
-        <aside className="sticky top-20 flex w-60 shrink-0 flex-col gap-4 rounded-2xl bg-card/30 p-3 border border-border/30">
+      {/* Single-column drilldown on mobile, grouped sidebar + panel on desktop */}
+      <div className="flex min-h-0 flex-1 items-start gap-0 md:gap-8">
+        <aside
+          className={cn(
+            "md:sticky md:top-20 flex w-full md:w-60 shrink-0 flex-col gap-4 rounded-2xl bg-card/30 p-3 border border-border/30",
+            mobileDetailOpen && "hidden md:flex",
+          )}
+        >
           {/* Search settings... */}
           <div className="relative">
             <SearchIcon
@@ -1290,7 +1330,10 @@ export function SettingsPage({
                         type="button"
                         role="tab"
                         aria-selected={isActive}
-                        onClick={() => setActiveTab(tab.id)}
+                        onClick={() => {
+                          setActiveTab(tab.id);
+                          setMobileDetailOpen(true);
+                        }}
                         className={cn(
                           "group/tab relative flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium transition-colors cursor-pointer",
                           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
@@ -1384,7 +1427,12 @@ export function SettingsPage({
           </div>
         </aside>
 
-        <div className="flex min-h-0 w-full min-w-0 max-w-2xl flex-1 flex-col">
+        <div
+          className={cn(
+            "min-h-0 w-full min-w-0 max-w-2xl flex-1 flex-col",
+            mobileDetailOpen ? "flex" : "hidden md:flex",
+          )}
+        >
 
       {activeTab === "account" && (
         <div className="flex flex-col gap-6" role="tabpanel" aria-label="Account settings">
@@ -1502,7 +1550,7 @@ export function SettingsPage({
                 </div>
 
                 {isEditingEmail && cloudProfile && (
-                  <form onSubmit={(e) => void handleSaveEmail(e)} className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pl-12">
+                  <form onSubmit={(e) => void handleSaveEmail(e)} className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 sm:pl-12">
                     {!pendingEmailTarget ? (
                       <>
                         <input
@@ -1554,7 +1602,7 @@ export function SettingsPage({
                   </form>
                 )}
                 {emailFeedback && (
-                  <p className={cn("pl-12 text-xs", emailFeedback.type === "ok" ? "text-emerald-400" : "text-destructive")}>
+                  <p className={cn("sm:pl-12 text-xs", emailFeedback.type === "ok" ? "text-emerald-400" : "text-destructive")}>
                     {emailFeedback.text}
                   </p>
                 )}
@@ -2969,33 +3017,35 @@ export function SettingsPage({
               onCheckedChange={setAutoplaySimilar}
             />
 
-            <SettingRow
-              title="Double-click on track"
-              description="Choose what happens when you double-click a song card."
-            >
-              {() => (
-                <div className="inline-flex rounded-xl border border-border/40 bg-background/60 p-0.5 text-xs">
-                  {[
-                    { id: "play" as DoubleClickTrackAction, label: "Play instantly" },
-                    { id: "queue" as DoubleClickTrackAction, label: "Add to queue" },
-                  ].map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => setDoubleClickTrackAction(opt.id)}
-                      className={cn(
-                        "rounded-lg px-3 py-1 font-medium transition-colors cursor-pointer",
-                        doubleClickTrackAction === opt.id
-                          ? "bg-card text-foreground shadow-sm"
-                          : "text-muted-foreground hover:text-foreground",
-                      )}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </SettingRow>
+            {!isMobileDevice && (
+              <SettingRow
+                title="Double-click on track"
+                description="Choose what happens when you double-click a song card."
+              >
+                {() => (
+                  <div className="inline-flex rounded-xl border border-border/40 bg-background/60 p-0.5 text-xs">
+                    {[
+                      { id: "play" as DoubleClickTrackAction, label: "Play instantly" },
+                      { id: "queue" as DoubleClickTrackAction, label: "Add to queue" },
+                    ].map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setDoubleClickTrackAction(opt.id)}
+                        className={cn(
+                          "rounded-lg px-3 py-1 font-medium transition-colors cursor-pointer",
+                          doubleClickTrackAction === opt.id
+                            ? "bg-card text-foreground shadow-sm"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </SettingRow>
+            )}
 
             <SettingRow
               title="Default playback context"
@@ -3028,14 +3078,18 @@ export function SettingsPage({
               )}
             </SettingRow>
 
-            <OutputDeviceSetting />
+            {isDesktopTauri && (
+              <>
+                <OutputDeviceSetting />
 
-            <SettingToggle
-              title="Pause on device change"
-              description="Automatically pause playback when the audio output device changes."
-              checked={pauseOnDeviceChange}
-              onCheckedChange={setPauseOnDeviceChange}
-            />
+                <SettingToggle
+                  title="Pause on device change"
+                  description="Automatically pause playback when the audio output device changes."
+                  checked={pauseOnDeviceChange}
+                  onCheckedChange={setPauseOnDeviceChange}
+                />
+              </>
+            )}
           </section>
 
           {/* Audio Quality Section (Moved from Cache & Storage) */}
@@ -3221,12 +3275,14 @@ export function SettingsPage({
               )}
             </SettingRow>
 
-            <SettingToggle
-              title="Remember window size and position"
-              description="Reopen the window at the size and place you left it."
-              checked={rememberWindowGeometry}
-              onCheckedChange={setMainWindowGeometryPersistenceEnabled}
-            />
+            {isDesktopTauri && (
+              <SettingToggle
+                title="Remember window size and position"
+                description="Reopen the window at the size and place you left it."
+                checked={rememberWindowGeometry}
+                onCheckedChange={setMainWindowGeometryPersistenceEnabled}
+              />
+            )}
           </section>
 
           {/* Lyrics Section (Moved to Appearance) */}
@@ -3300,35 +3356,37 @@ export function SettingsPage({
             </div>
           </section>
 
-          {/* System Section (Moved to Appearance) */}
-          <section className="flex flex-col gap-2.5" aria-labelledby="library-system-title">
-            <h3 id="library-system-title" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground px-1">
-              System
-            </h3>
-            <div className={cn(SETTINGS_CARD, "divide-y divide-border/30 gap-0 py-2")}>
-              <SettingToggle
-                title="Launch at startup"
-                description="Start OpenTune automatically when your computer starts."
-                checked={autostartEnabled}
-                disabled={autostartLoading}
-                onCheckedChange={(checked) => void handleAutostartChange(checked)}
-              />
-              {autostartError && <p className="py-2 text-xs text-destructive">{autostartError}</p>}
+          {/* System Section (Desktop only) */}
+          {isDesktopTauri && (
+            <section className="flex flex-col gap-2.5" aria-labelledby="library-system-title">
+              <h3 id="library-system-title" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground px-1">
+                System
+              </h3>
+              <div className={cn(SETTINGS_CARD, "divide-y divide-border/30 gap-0 py-2")}>
+                <SettingToggle
+                  title="Launch at startup"
+                  description="Start OpenTune automatically when your computer starts."
+                  checked={autostartEnabled}
+                  disabled={autostartLoading}
+                  onCheckedChange={(checked) => void handleAutostartChange(checked)}
+                />
+                {autostartError && <p className="py-2 text-xs text-destructive">{autostartError}</p>}
 
-              <SettingToggle
-                title="Minimize to tray"
-                description="Closing the window hides OpenTune to the system tray and keeps playing."
-                checked={minimizeToTray}
-                onCheckedChange={setMinimizeToTray}
-              />
+                <SettingToggle
+                  title="Minimize to tray"
+                  description="Closing the window hides OpenTune to the system tray and keeps playing."
+                  checked={minimizeToTray}
+                  onCheckedChange={setMinimizeToTray}
+                />
 
-              {TOOLBAR_ITEMS.filter((item) => item.id !== "ytmusic" && item.id !== "github").map((item) => (
-                <ToolbarItemToggle key={item.id} item={item} />
-              ))}
+                {TOOLBAR_ITEMS.filter((item) => item.id !== "ytmusic" && item.id !== "github").map((item) => (
+                  <ToolbarItemToggle key={item.id} item={item} />
+                ))}
 
-              <PotatoPcSettings />
-            </div>
-          </section>
+                <PotatoPcSettings />
+              </div>
+            </section>
+          )}
         </div>
       )}
 

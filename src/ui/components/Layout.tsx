@@ -16,6 +16,7 @@ interface LayoutProps {
   sidebarWidth: number;
   onSidebarWidthChange?: (width: number) => void;
   activeView?: string;
+  isLikedActive?: boolean;
   onNavigateHome?: () => void;
   onNavigateAlbum: (album: Album) => void;
   onNavigatePlaylist: (playlist: Playlist) => void;
@@ -62,6 +63,7 @@ export function Layout({
   sidebarWidth,
   onSidebarWidthChange,
   activeView,
+  isLikedActive = false,
   onNavigateHome,
   onNavigateAlbum,
   onNavigatePlaylist,
@@ -319,6 +321,7 @@ export function Layout({
             width={sidebarWidth}
             onWidthChange={onSidebarWidthChange ?? (() => {})}
             activeView={activeView}
+            isLikedActive={isLikedActive}
             onNavigateHome={onNavigateHome}
             onNavigateAlbum={onNavigateAlbum}
             onNavigatePlaylist={onNavigatePlaylist}
@@ -485,7 +488,7 @@ export function Layout({
           </div>
         </div>
 
-        {/* Right Panel Resize Slider */}
+        {/* Right Panel Resize Slider (desktop only) */}
         {Boolean(rightPanel) && (
           onRightPanelWidthChange && !isQueuePanelCollapsed ? (
             <div
@@ -494,7 +497,7 @@ export function Layout({
               aria-label="Resize right panel"
               tabIndex={0}
               className={cn(
-                "group relative z-20 flex h-full w-2 shrink-0 cursor-col-resize select-none items-center justify-center transition-colors",
+                "hidden md:flex group relative z-20 h-full w-2 shrink-0 cursor-col-resize select-none items-center justify-center transition-colors",
                 "before:absolute before:-inset-x-1.5 before:inset-y-0 before:z-10",
                 isDraggingRight && "cursor-col-resize",
               )}
@@ -516,7 +519,7 @@ export function Layout({
               />
             </div>
           ) : (
-            <div className="w-2 shrink-0" aria-hidden="true" />
+            <div className="hidden md:block w-2 shrink-0" aria-hidden="true" />
           )
         )}
 
@@ -524,23 +527,24 @@ export function Layout({
           {rightPanel && (
             <motion.div
               ref={rightPanelRef}
-              initial={{ width: 0, opacity: 0 }}
-              animate={{ width: rightPanelWidth, opacity: 1 }}
-              exit={{ width: 0, opacity: 0 }}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
               transition={
                 isDraggingRight
                   ? { duration: 0 }
-                  : {
-                      width: { duration: 0.22, ease: [0.16, 1, 0.3, 1] },
-                      opacity: { duration: 0.16, ease: "easeOut" },
-                    }
+                  : { duration: 0.16, ease: "easeOut" }
               }
+              style={{ width: undefined }}
               className={cn(
-                "relative min-h-0 shrink-0 overflow-hidden bg-background",
-                fullBleedContent ? "rounded-none border-l border-white/10" : "rounded-2xl",
+                "fixed inset-0 z-50 bg-background md:relative md:inset-auto md:z-auto md:min-h-0 md:shrink-0 md:overflow-hidden",
+                fullBleedContent ? "md:rounded-none md:border-l md:border-white/10" : "md:rounded-2xl",
               )}
             >
-              <div className="h-full" style={{ width: rightPanelWidth }}>
+              <div
+                className="h-full w-full pt-[max(env(safe-area-inset-top),28px)] pb-[max(env(safe-area-inset-bottom),12px)] md:pt-0 md:pb-0 md:w-[var(--right-panel-w)]"
+                style={{ ["--right-panel-w" as string]: `${rightPanelWidth}px` }}
+              >
                 {rightPanel}
               </div>
             </motion.div>

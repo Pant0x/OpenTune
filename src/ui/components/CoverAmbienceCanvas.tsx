@@ -5,6 +5,7 @@ import { useArtworkDominantColor } from "../hooks/useArtworkDominantColor";
 import { useCoverAmbienceEnabled } from "../settings/coverAmbience";
 import { usePotatoPcMode, useReduceMotion } from "../settings/renderEffects";
 import { usePlayerSelector } from "../../player/playerStore";
+import { isMobileDevice } from "../platform";
 
 interface CoverAmbienceCanvasProps {
   artworkUrl?: string | null;
@@ -54,7 +55,37 @@ export const CoverAmbienceCanvas = memo(function CoverAmbienceCanvas({
     return { c1, c2, c3, c4 };
   }, [dominant.rgb, dominant.palette, intensity]);
 
-  const shouldAnimate = isEnabled && !reduceMotion && !potatoMode;
+  const shouldAnimate = isEnabled && !reduceMotion && !potatoMode && !isMobileDevice;
+
+  // Lightweight GPU-friendly backdrop on mobile WebViews (avoids multi-layer 70px blur lag).
+  if (isMobileDevice) {
+    const rgb = dominant.rgb || { r: 44, g: 30, b: 58 };
+    const pPrimary = dominant.palette?.primary || rgb;
+    const pSecondary = dominant.palette?.secondary || {
+      r: Math.round(rgb.r * 0.72),
+      g: Math.round(rgb.g * 0.72),
+      b: Math.round(rgb.b * 0.8),
+    };
+    const pDark = dominant.palette?.dark || {
+      r: Math.max(8, Math.round(rgb.r * 0.2)),
+      g: Math.max(8, Math.round(rgb.g * 0.2)),
+      b: Math.max(12, Math.round(rgb.b * 0.24)),
+    };
+    return (
+      <div
+        className={cn(
+          "pointer-events-none absolute inset-0 overflow-hidden select-none bg-[#0a0a0c]",
+          className,
+        )}
+        style={{
+          backgroundImage: isEnabled
+            ? `radial-gradient(120% 70% at 15% 10%, rgba(${pPrimary.r}, ${pPrimary.g}, ${pPrimary.b}, ${0.58 * intensity}) 0%, rgba(0,0,0,0) 65%), radial-gradient(100% 65% at 88% 28%, rgba(${pSecondary.r}, ${pSecondary.g}, ${pSecondary.b}, ${0.42 * intensity}) 0%, rgba(0,0,0,0) 65%), linear-gradient(180deg, rgba(${pDark.r}, ${pDark.g}, ${pDark.b}, 0.82) 0%, rgba(8,8,10,0.96) 100%)`
+            : undefined,
+        }}
+        aria-hidden="true"
+      />
+    );
+  }
 
   return (
     <div
