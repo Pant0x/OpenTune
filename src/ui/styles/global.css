@@ -31,6 +31,12 @@ body,
   font-synthesis: none;
 }
 
+@media (max-width: 767px) {
+  html {
+    font-size: 13.5px;
+  }
+}
+
 @font-face {
   font-family: 'SF Pro';
   src: url('/fonts/SF-Pro.woff2') format('woff2');

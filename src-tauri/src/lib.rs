@@ -6950,6 +6950,29 @@ async fn cancel_oauth_listener(
     Ok(())
 }
 
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_pant0x_opentune_MainActivity_initNdkContext(
+    env: jni::JNIEnv,
+    _class: jni::objects::JClass,
+    context: jni::objects::JObject,
+) {
+    use std::sync::Once;
+    static INIT: Once = Once::new();
+    INIT.call_once(|| {
+        if let Ok(vm) = env.get_java_vm() {
+            if let Ok(global_ctx) = env.new_global_ref(&context) {
+                let raw_vm = vm.get_java_vm_pointer().cast();
+                let raw_ctx = global_ctx.as_raw().cast();
+                std::mem::forget(global_ctx);
+                unsafe {
+                    ndk_context::initialize_android_context(raw_vm, raw_ctx);
+                }
+            }
+        }
+    });
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Initialize Discord RPC manager
