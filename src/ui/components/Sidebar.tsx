@@ -273,6 +273,7 @@ export function Sidebar({
                 <img
                   src={profileAvatar}
                   alt={profileName}
+                  referrerPolicy="no-referrer"
                   onError={() => setAvatarFailed(true)}
                   className="size-10 rounded-xl object-cover"
                 />

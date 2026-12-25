@@ -1280,6 +1280,10 @@ export function LinerLyricsCanvas({
             return;
           }
           c.direction = item.line.rtl ? "rtl" : "ltr";
+          // layoutTokens/layoutSubtitle already compute exact left-edge x for RTL tokens,
+          // so textAlign must stay "left" (WebKitGTK flips "start" to right-aligned on rtl).
+          c.textAlign = "left";
+          c.textBaseline = "alphabetic";
           const mFont = mainFont(typography);
           const bFont = bgFont(typography);
           let curFont = "";

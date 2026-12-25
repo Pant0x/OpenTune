@@ -407,10 +407,30 @@ async function pushLibrary(userId: string): Promise<void> {
     liveKeys.add(`followed_artist::${item_key}`);
     rows.push({ owner_id: userId, kind: "followed_artist", item_key, payload: a, is_deleted: false, client_id: getDeviceId(), updated_at: now });
   }
+  // Merge remote play_history & profile_state BEFORE upserting so a newer device/tab
+  // with fewer plays never wipes another device's listening history or profile layout.
+  let remoteProfileState: Record<string, any> | null = null;
+  try {
+    const { data: existingMetaRows } = await supabase
+      .from("opentune_library_entries")
+      .select("kind,payload")
+      .eq("owner_id", userId)
+      .in("kind", ["play_history", "profile_state"]);
+    for (const row of (existingMetaRows ?? []) as any[]) {
+      if (row.kind === "play_history" && Array.isArray(row.payload?.entries)) {
+        mergeRemotePlayHistory(row.payload.entries);
+      } else if (row.kind === "profile_state" && row.payload && typeof row.payload === "object") {
+        remoteProfileState = row.payload as Record<string, any>;
+      }
+    }
+  } catch {
+    // Non-fatal: continue pushing local snapshot if pre-merge fetch fails.
+  }
+
   // Compact snapshot of recent listening history (1 row per user) so Home recommendations
-  // and Jump back in stay identical across Desktop and Web without extra tables.
+  // and Jump back in stay identical across Desktop, Web, and Android without extra tables.
   const recentHistory = getPlayHistory()
-    .slice(0, 80)
+    .slice(0, 200)
     .map((entry) => ({
       playedAt: entry.playedAt,
       track: toTrackPayload(entry.track),
@@ -426,21 +446,28 @@ async function pushLibrary(userId: string): Promise<void> {
       updated_at: now,
     });
   }
+  const localPins = getPinnedPlaylistIds();
+  const localLayout = (() => {
+    try {
+      const raw = localStorage.getItem("opentune:profile-layout:v1");
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  })();
+  const remotePins = Array.isArray(remoteProfileState?.pinnedPlaylists)
+    ? (remoteProfileState.pinnedPlaylists as string[])
+    : [];
+  const mergedPins = localPins.length > 0 ? localPins : remotePins;
+  const mergedLayout = localLayout ?? remoteProfileState?.profileLayout ?? null;
   rows.push({
     owner_id: userId,
     kind: "profile_state",
     item_key: "prefs_v1",
     payload: {
       userStatus: getManualUserStatus(),
-      pinnedPlaylists: getPinnedPlaylistIds(),
-      profileLayout: (() => {
-        try {
-          const raw = localStorage.getItem("opentune:profile-layout:v1");
-          return raw ? JSON.parse(raw) : null;
-        } catch {
-          return null;
-        }
-      })(),
+      pinnedPlaylists: mergedPins,
+      profileLayout: mergedLayout,
     },
     is_deleted: false,
     client_id: getDeviceId(),
@@ -678,7 +705,7 @@ async function pullRemote(userId: string, options?: { force?: boolean }): Promis
   const shouldForceFullPull =
     Boolean(options?.force) ||
     !meta.lastPulledAt ||
-    (getPlayHistory().length < 3 && localLibSnapshot.likedSongs.length === 0);
+    (getPlayHistory().length < 10 || localLibSnapshot.likedSongs.length === 0);
   const since = !shouldForceFullPull && meta.lastPulledAt
     ? new Date(Date.parse(meta.lastPulledAt) - 5 * 60_000).toISOString()
     : null;
