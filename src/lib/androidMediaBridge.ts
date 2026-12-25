@@ -80,9 +80,8 @@ export function AndroidMediaSessionBridge() {
       const track = state.currentTrack;
       if (!track) return;
 
-      const isPlaying = state.status === "playing";
-      const isLoading = state.status === "loading";
-      if (isPlaying || isLoading) hasActivatedOnce = true;
+      const isPlaying = state.status === "playing" || state.status === "loading";
+      if (isPlaying) hasActivatedOnce = true;
       if (!hasActivatedOnce) return;
       const artwork = track.artworkUrl || (track.id ? getVideoArtworkFallback(track.id) : "") || "";
       const durationMs = Math.max(0, Math.round((playerController.getDuration() || track.durationSec || 0) * 1000));
@@ -123,7 +122,7 @@ export function AndroidMediaSessionBridge() {
 
     pushState();
     const unsub = playerController.subscribe(pushState);
-    const interval = window.setInterval(pushState, 3000);
+    const interval = window.setInterval(pushState, 1000);
 
     return () => {
       unsub();
